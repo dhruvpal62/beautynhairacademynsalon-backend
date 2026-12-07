@@ -20,11 +20,33 @@ import featuresRoutes from './routes/features.js';
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
-  : true;
+const configuredOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+  : [];
 
-app.use(cors({ origin: allowedOrigins, credentials: true }));
+const defaultAllowedOrigins = [
+  'https://beautynhairacademynsalon.netlify.app'
+];
+
+const LOCAL_OR_LAN_ORIGIN_RE =
+  /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?$/;
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (
+        !origin ||
+        LOCAL_OR_LAN_ORIGIN_RE.test(origin) ||
+        defaultAllowedOrigins.includes(origin) ||
+        configuredOrigins.includes(origin)
+      ) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
+    credentials: true
+  })
+);
 app.use(express.json());
 
 app.get('/', (_req, res) => {
