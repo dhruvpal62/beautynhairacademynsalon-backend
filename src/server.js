@@ -25,7 +25,8 @@ const configuredOrigins = process.env.CORS_ORIGIN
   : [];
 
 const defaultAllowedOrigins = [
-  'https://beautynhairacademynsalon.netlify.app'
+  'https://beautynhairacademynsalon.netlify.app',
+  'https://beautynhairacademynsalon-admin.netlify.app'
 ];
 
 const LOCAL_OR_LAN_ORIGIN_RE =

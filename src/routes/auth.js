@@ -13,50 +13,38 @@ function normalizePhone(raw) {
   return digits;
 }
 
-async function sendFast2SmsOtp(phone, otp) {
+function getFast2SmsOtpConfig() {
+  if (process.env.SMS_MOCK === 'true') return null;
   const apiKey = process.env.FAST2SMS_API_KEY?.trim();
-  if (!apiKey) return { configured: false };
-
-  const route = (process.env.FAST2SMS_ROUTE || 'dlt').trim().toLowerCase();
-  const senderId = process.env.FAST2SMS_SENDER_ID?.trim();
-  const templateId = process.env.FAST2SMS_DLT_TEMPLATE_ID?.trim();
-
-  if (route === 'dlt' && (!senderId || !templateId)) {
-    throw new Error('Fast2SMS DLT requires FAST2SMS_SENDER_ID and FAST2SMS_DLT_TEMPLATE_ID in .env');
+  const otpId = process.env.FAST2SMS_OTP_ID?.trim();
+  if (!apiKey || apiKey === 'your_fast2sms_api_key' || !otpId || otpId === 'your_otp_id_here') {
+    return null;
   }
+  return {
+    apiKey,
+    otpId,
+    otpLength: Number(process.env.FAST2SMS_OTP_LENGTH || 4),
+    otpExpiry: Number(process.env.FAST2SMS_OTP_EXPIRY || 5)
+  };
+}
 
-  const payload =
-    route === 'dlt'
-      ? {
-          route: 'dlt',
-          sender_id: senderId,
-          message: templateId,
-          variables_values: `${otp}|`,
-          flash: 0,
-          numbers: phone
-        }
-      : {
-          route: 'otp',
-          variables_values: otp,
-          flash: 0,
-          numbers: phone
-        };
-
-  const response = await fetch('https://www.fast2sms.com/dev/bulkV2', {
+async function callFast2SmsOtpApi(endpoint, body, apiKey) {
+  const response = await fetch(`https://www.fast2sms.com/dev/otp/${endpoint}`, {
     method: 'POST',
     headers: {
-      authorization: apiKey,
-      'Content-Type': 'application/json'
+      accept: 'application/json',
+      Authorization: apiKey,
+      'content-type': 'application/json'
     },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(body)
   });
 
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.return === false) {
-    throw new Error(data.message?.[0] || data.message || 'Fast2SMS failed to send OTP');
+  if (!response.ok || data.return === false || data.status === false) {
+    const msg = Array.isArray(data.message) ? data.message[0] : data.message;
+    throw new Error(msg || `Fast2SMS ${endpoint} failed`);
   }
-
-  return { configured: true, requestId: data.request_id };
+  return data;
 }
 
 router.post('/send-otp', async (req, res, next) => {
@@ -66,9 +54,33 @@ router.post('/send-otp', async (req, res, next) => {
       return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number' });
     }
 
+    const existingUser = await queryOne('SELECT id, name FROM users WHERE phone = $1', [phone]);
+    const cfg = getFast2SmsOtpConfig();
+
+    if (cfg) {
+      await callFast2SmsOtpApi(
+        'send',
+        {
+          mobile: phone,
+          otp_id: cfg.otpId,
+          otp_expiry: cfg.otpExpiry,
+          otp_length: cfg.otpLength
+        },
+        cfg.apiKey
+      );
+
+      return res.json({
+        sent: true,
+        smsSent: true,
+        phone,
+        isNewUser: !existingUser,
+        message: 'OTP sent via Fast2SMS to your mobile number'
+      });
+    }
+
+    // Fallback when FAST2SMS_API_KEY / FAST2SMS_OTP_ID are not yet configured
     const otp = String(Math.floor(1000 + Math.random() * 9000));
     const expiresAt = Date.now() + 5 * 60 * 1000;
-
     await query('DELETE FROM otp_codes WHERE phone = $1', [phone]);
     await query('INSERT INTO otp_codes (phone, otp, expires_at) VALUES ($1, $2, $3)', [
       phone,
@@ -76,27 +88,45 @@ router.post('/send-otp', async (req, res, next) => {
       expiresAt
     ]);
 
-    const existingUser = await queryOne('SELECT id, name FROM users WHERE phone = $1', [phone]);
-
-    const smsResult = await sendFast2SmsOtp(phone, otp);
-    if (smsResult.configured) {
-      return res.json({
-        sent: true,
-        smsSent: true,
-        phone,
-        isNewUser: !existingUser,
-        message: 'OTP sent via SMS to your mobile number'
-      });
-    }
-
     res.json({
       sent: true,
       smsSent: false,
       phone,
       isNewUser: !existingUser,
-      message: 'OTP generated (add Fast2SMS credentials in backend/.env for live SMS)',
+      message: 'OTP generated (add FAST2SMS_API_KEY & FAST2SMS_OTP_ID for live SMS)',
       demoOtp: otp
     });
+  } catch (err) {
+    if (err.message?.includes('Fast2SMS')) {
+      return res.status(502).json({ error: err.message });
+    }
+    next(err);
+  }
+});
+
+router.post('/resend-otp', async (req, res, next) => {
+  try {
+    const phone = normalizePhone(req.body?.phone);
+    if (phone.length !== 10) {
+      return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number' });
+    }
+
+    const cfg = getFast2SmsOtpConfig();
+    if (cfg) {
+      await callFast2SmsOtpApi('resend', { mobile: phone }, cfg.apiKey);
+      return res.json({ sent: true, smsSent: true, phone, message: 'OTP resent via Fast2SMS' });
+    }
+
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
+    const expiresAt = Date.now() + 5 * 60 * 1000;
+    await query('DELETE FROM otp_codes WHERE phone = $1', [phone]);
+    await query('INSERT INTO otp_codes (phone, otp, expires_at) VALUES ($1, $2, $3)', [
+      phone,
+      otp,
+      expiresAt
+    ]);
+
+    res.json({ sent: true, smsSent: false, phone, message: 'OTP resent', demoOtp: otp });
   } catch (err) {
     if (err.message?.includes('Fast2SMS')) {
       return res.status(502).json({ error: err.message });
@@ -115,16 +145,24 @@ router.post('/verify-otp', async (req, res, next) => {
       return res.status(400).json({ error: 'Mobile number and OTP are required' });
     }
 
-    const record = await queryOne(
-      'SELECT * FROM otp_codes WHERE phone = $1 AND otp = $2 ORDER BY id DESC LIMIT 1',
-      [phone, otp]
-    );
+    const cfg = getFast2SmsOtpConfig();
+    if (cfg) {
+      try {
+        await callFast2SmsOtpApi('verify', { mobile: phone, otp }, cfg.apiKey);
+      } catch (err) {
+        return res.status(401).json({ error: err.message || 'Invalid or expired OTP' });
+      }
+    } else {
+      const record = await queryOne(
+        'SELECT * FROM otp_codes WHERE phone = $1 AND otp = $2 ORDER BY id DESC LIMIT 1',
+        [phone, otp]
+      );
 
-    if (!record || Number(record.expires_at) < Date.now()) {
-      return res.status(401).json({ error: 'Invalid or expired OTP' });
+      if (!record || Number(record.expires_at) < Date.now()) {
+        return res.status(401).json({ error: 'Invalid or expired OTP' });
+      }
+      await query('DELETE FROM otp_codes WHERE phone = $1', [phone]);
     }
-
-    await query('DELETE FROM otp_codes WHERE phone = $1', [phone]);
 
     let user = await queryOne(
       'SELECT id, name, email, phone, role FROM users WHERE phone = $1',
