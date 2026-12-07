@@ -261,14 +261,33 @@ router.get('/me', requireAuth, async (req, res, next) => {
 
 router.put('/profile', requireAuth, async (req, res, next) => {
   try {
-    const { name, phone } = req.body || {};
+    const { name, phone, email } = req.body || {};
     if (!name?.trim()) {
       return res.status(400).json({ error: 'Name is required' });
     }
 
+    const current = await queryOne('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!current) return res.status(404).json({ error: 'User not found' });
+
+    let nextEmail = current.email;
+    if (email !== undefined && email.trim()) {
+      const normalized = email.toLowerCase().trim();
+      if (!EMAIL_RE.test(normalized)) {
+        return res.status(400).json({ error: 'Please enter a valid email address' });
+      }
+      const conflict = await queryOne('SELECT id FROM users WHERE email = $1 AND id != $2', [
+        normalized,
+        req.user.id
+      ]);
+      if (conflict) {
+        return res.status(409).json({ error: 'This email is already linked to another account' });
+      }
+      nextEmail = normalized;
+    }
+
     const user = await queryOne(
-      'UPDATE users SET name = $1, phone = $2 WHERE id = $3 RETURNING id, name, email, phone, role, created_at',
-      [name.trim(), phone?.trim() || '', req.user.id]
+      'UPDATE users SET name = $1, phone = $2, email = $3 WHERE id = $4 RETURNING id, name, email, phone, role, created_at',
+      [name.trim(), phone?.trim() || current.phone || '', nextEmail, req.user.id]
     );
 
     res.json({ token: signToken(user), user });
