@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { query, queryAll, queryOne } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -80,6 +81,56 @@ router.post('/inquiries/contact', async (req, res, next) => {
       [name.trim(), phone.trim(), message.trim()]
     );
     res.status(201).json({ inquiry });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ================= VISITOR ANALYTICS =================
+router.post('/analytics/visit', async (req, res, next) => {
+  try {
+    const rawVisitorId = String(req.body?.visitorId || '').trim();
+    const fallbackFingerprint = crypto
+      .createHash('sha256')
+      .update(`${req.ip || 'unknown'}|${req.headers['user-agent'] || ''}`)
+      .digest('hex')
+      .slice(0, 32);
+    const visitorId = rawVisitorId ? rawVisitorId.slice(0, 80) : `ip_${fallbackFingerprint}`;
+
+    const dateRow = await queryOne(
+      "SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date AS visit_date"
+    );
+    const visitDate = dateRow.visit_date;
+
+    const uniqueRow = await queryOne(
+      `INSERT INTO daily_unique_visitors (visit_date, visitor_id, first_seen_at, last_seen_at, visit_count)
+       VALUES ($1::date, $2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)
+       ON CONFLICT (visit_date, visitor_id) DO UPDATE SET
+         last_seen_at = CURRENT_TIMESTAMP,
+         visit_count = daily_unique_visitors.visit_count + 1
+       RETURNING (xmax = 0) AS is_new_unique`,
+      [visitDate, visitorId]
+    );
+
+    const uniqueIncrement = uniqueRow?.is_new_unique ? 1 : 0;
+
+    const statsRow = await queryOne(
+      `INSERT INTO daily_visitor_stats (visit_date, total_visits, unique_visitors, updated_at)
+       VALUES ($1::date, 1, $2, CURRENT_TIMESTAMP)
+       ON CONFLICT (visit_date) DO UPDATE SET
+         total_visits = daily_visitor_stats.total_visits + 1,
+         unique_visitors = daily_visitor_stats.unique_visitors + $2,
+         updated_at = CURRENT_TIMESTAMP
+       RETURNING visit_date::text, total_visits, unique_visitors`,
+      [visitDate, uniqueIncrement]
+    );
+
+    res.json({
+      ok: true,
+      date: statsRow.visit_date,
+      totalVisits: Number(statsRow.total_visits),
+      uniqueVisitors: Number(statsRow.unique_visitors)
+    });
   } catch (err) {
     next(err);
   }

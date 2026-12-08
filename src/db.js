@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
-import { RATE_CARD_CATEGORIES, RATE_CARD_SERVICES } from './rateCardData.js';
+import { MAIN_CATEGORIES, SUBCATEGORIES, ALL_SERVICES } from './rateCardData.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const envPath = path.join(__dirname, '..', '.env');
@@ -36,77 +36,96 @@ export async function queryAll(text, params = []) {
   return res.rows;
 }
 
-function getServiceImage(catSlug, name, fallbackImg) {
+const IMAGE_POOLS = {
+  waxing: [
+    'https://images.unsplash.com/photo-1519823551278-64ac92734fb1?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1515377905703-c4788e51af15?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1509967419530-da38b4704bc6?auto=format&fit=crop&w=600&q=80'
+  ],
+  facial: [
+    'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1512290923902-8a9f81dc236c?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1596755389378-c31d21fd1273?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1552693673-1bf958298935?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1616394584738-fc6e612e71b9?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1598440947619-2c35fc9aa908?auto=format&fit=crop&w=600&q=80'
+  ],
+  mani: [
+    'https://images.unsplash.com/photo-1604654894610-df63bc536371?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1632345031435-8727f6897d53?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1522337660859-02fbefca4702?auto=format&fit=crop&w=600&q=80'
+  ],
+  pedi: [
+    'https://images.unsplash.com/photo-1519014816548-bf5fe059798b?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1604654894610-df63bc536371?auto=format&fit=crop&w=600&q=80'
+  ],
+  hair: [
+    'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1562322140-8baeececf3df?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1595476108010-b4d1f102b1b1?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=600&q=80'
+  ],
+  spa: [
+    'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1519824145371-296894a0daa9?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1600334089648-b0d9d3028eb2?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=600&q=80'
+  ],
+  laser: [
+    'https://images.unsplash.com/photo-1512290923902-8a9f81dc236c?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1616394584738-fc6e612e71b9?auto=format&fit=crop&w=600&q=80'
+  ],
+  toning: [
+    'https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?auto=format&fit=crop&w=600&q=80'
+  ],
+  makeup: [
+    'https://images.unsplash.com/photo-1487412947147-5cebf100ffc2?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=600&q=80'
+  ],
+  bridal: [
+    'https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1487412947147-5cebf100ffc2?auto=format&fit=crop&w=600&q=80'
+  ]
+};
+
+function pickFrom(pool, idx) {
+  return pool[idx % pool.length];
+}
+
+function getServiceImage(mainCatSlug, subCatSlug, name, idx = 0) {
   const n = name.toLowerCase();
 
-  if (n.includes('eye mask')) {
-    return 'https://images.unsplash.com/photo-1616394584738-fc6e612e71b9?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('jade') || n.includes('gua sha')) {
-    return 'https://images.unsplash.com/photo-1598440947619-2c35fc9aa908?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('led light')) {
-    return 'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('sheet mask')) {
-    return 'https://images.unsplash.com/photo-1596755389378-c31d21fd1273?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('serum')) {
-    return 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('charcoal') || n.includes('marine algae')) {
-    return 'https://images.unsplash.com/photo-1552693673-1bf958298935?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('hydraglo') || n.includes('derma')) {
-    return 'https://images.unsplash.com/photo-1512290923902-8a9f81dc236c?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('bridal')) {
-    return 'https://images.unsplash.com/photo-1487412947147-5cebf100ffc2?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('fruit') || n.includes('berry')) {
-    return 'https://images.unsplash.com/photo-1515377905703-c4788e51af15?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('bleach') || n.includes('detan') || n.includes('d-tan') || n.includes('dtan')) {
-    return 'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('eyebrow') || n.includes('forehead') || n.includes('threading')) {
-    return 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('upper lip') || n.includes('face wax')) {
-    return 'https://images.unsplash.com/photo-1509967419530-da38b4704bc6?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('bikini') || n.includes('intimate')) {
-    return 'https://images.unsplash.com/photo-1515377905703-c4788e51af15?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('wax')) {
-    return 'https://images.unsplash.com/photo-1519823551278-64ac92734fb1?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('pedicure') || n.includes('feet') || n.includes('foot')) {
-    return 'https://images.unsplash.com/photo-1519014816548-bf5fe059798b?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('nail paint') || n.includes('cut, file')) {
-    return 'https://images.unsplash.com/photo-1632345031435-8727f6897d53?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('manicure') || n.includes('mani')) {
-    return 'https://images.unsplash.com/photo-1604654894610-df63bc536371?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('head massage') || n.includes('face & neck massage')) {
-    return 'https://images.unsplash.com/photo-1519824145371-296894a0daa9?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('colour') || n.includes('henna')) {
-    return 'https://images.unsplash.com/photo-1562322140-8baeececf3df?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('hair spa')) {
-    return 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('polishing') || n.includes('scrub')) {
-    return 'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?auto=format&fit=crop&w=600&q=80';
-  }
-  if (n.includes('insta light')) {
-    return 'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80';
-  }
+  // Exact keyword matches first
+  if (n.includes('eye mask')) return 'https://images.unsplash.com/photo-1616394584738-fc6e612e71b9?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('jade') || n.includes('gua sha')) return 'https://images.unsplash.com/photo-1598440947619-2c35fc9aa908?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('sheet mask')) return 'https://images.unsplash.com/photo-1596755389378-c31d21fd1273?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('serum')) return 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('charcoal') || n.includes('marine algae')) return 'https://images.unsplash.com/photo-1552693673-1bf958298935?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('saree') || n.includes('lehenga') || n.includes('dupatta')) return 'https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('eye makeup') || n.includes('eye glam') || n.includes('lashes')) return 'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('bridal') || n.includes('wedding') || n.includes('engagement') || n.includes('roka')) return pickFrom(IMAGE_POOLS.bridal, idx);
+  if (n.includes('hair style') || n.includes('floral bun') || n.includes('curls') || n.includes('colour') || n.includes('henna') || n.includes('hair spa')) return pickFrom(IMAGE_POOLS.hair, idx);
+  if (n.includes('pedicure') || n.includes('feet') || n.includes('foot')) return pickFrom(IMAGE_POOLS.pedi, idx);
+  if (n.includes('manicure') || n.includes('mani') || n.includes('nail')) return pickFrom(IMAGE_POOLS.mani, idx);
+  if (n.includes('wax')) return pickFrom(IMAGE_POOLS.waxing, idx);
+  if (n.includes('threading') || n.includes('eyebrow') || n.includes('forehead')) return 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=600&q=80';
 
-  return fallbackImg;
+  // Category / Subcategory fallbacks
+  if (mainCatSlug === 'laser') return pickFrom(IMAGE_POOLS.laser, idx);
+  if (mainCatSlug === 'body-toning') return pickFrom(IMAGE_POOLS.toning, idx);
+  if (mainCatSlug === 'spa' || mainCatSlug === 'body-polishing' || subCatSlug.includes('polishing')) return pickFrom(IMAGE_POOLS.spa, idx);
+  if (mainCatSlug === 'makeup') return pickFrom(IMAGE_POOLS.makeup, idx);
+  if (mainCatSlug === 'hydraglo-facial' || subCatSlug.includes('facial') || subCatSlug.includes('clean-up')) return pickFrom(IMAGE_POOLS.facial, idx);
+
+  return pickFrom(IMAGE_POOLS.facial, idx);
 }
 
 export async function initDatabase() {
@@ -250,6 +269,35 @@ export async function initDatabase() {
       status TEXT NOT NULL DEFAULT 'Open',
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS subcategories (
+      id SERIAL PRIMARY KEY,
+      category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      slug TEXT UNIQUE NOT NULL,
+      sort_order INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_visitor_stats (
+      visit_date DATE PRIMARY KEY,
+      total_visits INTEGER NOT NULL DEFAULT 0,
+      unique_visitors INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_unique_visitors (
+      visit_date DATE NOT NULL,
+      visitor_id TEXT NOT NULL,
+      first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      visit_count INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (visit_date, visitor_id)
+    );
+
+    ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_order_id TEXT;
+    ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;
+    ALTER TABLE services ADD COLUMN IF NOT EXISTS video_url TEXT;
+    ALTER TABLE services ADD COLUMN IF NOT EXISTS subcategory_id INTEGER REFERENCES subcategories(id) ON DELETE SET NULL;
   `);
 
   await seedInitialData();
@@ -306,8 +354,9 @@ async function seedInitialData() {
     );
   }
 
+  const subCount = Number((await queryOne('SELECT COUNT(*)::int AS count FROM subcategories')).count);
   const svcCount = Number((await queryOne('SELECT COUNT(*)::int AS count FROM services')).count);
-  if (svcCount < 100) {
+  if (subCount === 0 || svcCount < ALL_SERVICES.length) {
     await syncOfficialRateCard();
   }
 
@@ -353,12 +402,10 @@ async function seedInitialData() {
 }
 
 export async function syncOfficialRateCard() {
-  const catImgMap = {};
-  const officialSlugs = RATE_CARD_CATEGORIES.map((c) => c.slug);
-
+  const officialSlugs = MAIN_CATEGORIES.map((c) => c.slug);
   await query('DELETE FROM categories WHERE NOT (slug = ANY($1::text[]))', [officialSlugs]);
 
-  for (const c of RATE_CARD_CATEGORIES) {
+  for (const c of MAIN_CATEGORIES) {
     const existing = await queryOne('SELECT id FROM categories WHERE slug = $1', [c.slug]);
     if (existing) {
       await query(
@@ -371,7 +418,6 @@ export async function syncOfficialRateCard() {
         [c.name, c.slug, c.icon, c.image, c.description, c.sort_order]
       );
     }
-    catImgMap[c.slug] = c.image;
   }
 
   const catIdMap = {};
@@ -379,27 +425,59 @@ export async function syncOfficialRateCard() {
     catIdMap[row.slug] = row.id;
   }
 
+  // Sync Subcategories
+  const officialSubSlugs = SUBCATEGORIES.map((s) => s[2]);
+  await query('DELETE FROM subcategories WHERE NOT (slug = ANY($1::text[]))', [officialSubSlugs]);
+
+  for (const [mainSlug, name, slug, sortOrder] of SUBCATEGORIES) {
+    const catId = catIdMap[mainSlug];
+    const existingSub = await queryOne('SELECT id FROM subcategories WHERE slug = $1', [slug]);
+    if (existingSub) {
+      await query(
+        'UPDATE subcategories SET category_id = $1, name = $2, sort_order = $3 WHERE slug = $4',
+        [catId, name, sortOrder, slug]
+      );
+    } else {
+      await query(
+        'INSERT INTO subcategories (category_id, name, slug, sort_order) VALUES ($1, $2, $3, $4)',
+        [catId, name, slug, sortOrder]
+      );
+    }
+  }
+
+  const subIdMap = {};
+  for (const row of await queryAll('SELECT id, slug FROM subcategories')) {
+    subIdMap[row.slug] = row.id;
+  }
+
   await query('DELETE FROM services');
 
-  for (let idx = 0; idx < RATE_CARD_SERVICES.length; idx++) {
-    const [catSlug, name, desc, dur, mrp, price, badge, isPkg] = RATE_CARD_SERVICES[idx];
-    const slug =
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '') +
-      '-' +
-      (idx + 1);
-    const rating = idx % 3 === 0 ? 4.9 : 4.8;
-    const reviews = 180 + ((idx * 37) % 1400);
+  // Batch insert all services in chunks of 40 for fast Supabase execution
+  const CHUNK_SIZE = 40;
+  for (let start = 0; start < ALL_SERVICES.length; start += CHUNK_SIZE) {
+    const chunk = ALL_SERVICES.slice(start, start + CHUNK_SIZE);
+    const values = [];
+    const placeholders = [];
 
-    await query(
-      `INSERT INTO services (
-        category_id, name, slug, description, inclusions, duration_mins,
-        original_price, price, rating, reviews_count, image, badge, service_mode, is_package, is_active
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'both', $13, 1)`,
-      [
-        catIdMap[catSlug],
+    chunk.forEach(([mainSlug, subSlug, name, desc, dur, mrp, price, badge, isPkg], offset) => {
+      const idx = start + offset;
+      const slug =
+        name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '') +
+        '-' +
+        (idx + 1);
+      const rating = idx % 3 === 0 ? 4.9 : 4.8;
+      const reviews = 180 + ((idx * 37) % 1400);
+      const base = offset * 14;
+
+      placeholders.push(
+        `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, $${base + 11}, $${base + 12}, $${base + 13}, 'both', $${base + 14}, 1)`
+      );
+      values.push(
+        catIdMap[mainSlug],
+        subIdMap[subSlug] || null,
         name,
         slug,
         desc,
@@ -409,15 +487,24 @@ export async function syncOfficialRateCard() {
         price,
         rating,
         reviews,
-        getServiceImage(catSlug, name, catImgMap[catSlug]),
+        getServiceImage(mainSlug, subSlug, name, idx),
         badge,
         isPkg
-      ]
+      );
+    });
+
+    await query(
+      `INSERT INTO services (
+        category_id, subcategory_id, name, slug, description, inclusions, duration_mins,
+        original_price, price, rating, reviews_count, image, badge, service_mode, is_package, is_active
+      ) VALUES ${placeholders.join(', ')}`,
+      values
     );
   }
 
   return {
-    categories: RATE_CARD_CATEGORIES.length,
-    services: RATE_CARD_SERVICES.length
+    categories: MAIN_CATEGORIES.length,
+    subcategories: SUBCATEGORIES.length,
+    services: ALL_SERVICES.length
   };
 }

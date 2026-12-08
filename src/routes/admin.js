@@ -1,9 +1,52 @@
 import { Router } from 'express';
+import multer from 'multer';
+import { v2 as cloudinary } from 'cloudinary';
 import { query, queryAll, queryOne, syncOfficialRateCard } from '../db.js';
 import { requireAdmin } from '../middleware/auth.js';
 
 const router = Router();
 router.use(requireAdmin);
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 }
+});
+
+function configureCloudinary() {
+  const cloud_name = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  const api_key = process.env.CLOUDINARY_API_KEY?.trim();
+  const api_secret = process.env.CLOUDINARY_API_SECRET?.trim();
+  if (!cloud_name || !api_key || !api_secret) return false;
+  cloudinary.config({ cloud_name, api_key, api_secret });
+  return true;
+}
+
+router.post('/upload', upload.single('file'), async (req, res, next) => {
+  try {
+    if (!configureCloudinary()) {
+      return res.status(503).json({ error: 'Cloudinary is not configured on the server' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Please choose an image or video file to upload' });
+    }
+
+    const result = await new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { folder: 'bnh-services', resource_type: 'auto' },
+        (err, uploaded) => (err ? reject(err) : resolve(uploaded))
+      );
+      stream.end(req.file.buffer);
+    });
+
+    res.json({
+      url: result.secure_url,
+      publicId: result.public_id,
+      resourceType: result.resource_type
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get('/stats', async (_req, res, next) => {
   try {
@@ -29,6 +72,12 @@ router.get('/stats', async (_req, res, next) => {
     const statusBreakdown = await queryAll(
       'SELECT status, COUNT(*)::int AS count FROM bookings GROUP BY status'
     );
+    const todayVisitorRow = await queryOne(
+      `SELECT COALESCE(total_visits, 0)::int AS total_visits,
+              COALESCE(unique_visitors, 0)::int AS unique_visitors
+       FROM daily_visitor_stats
+       WHERE visit_date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date`
+    );
 
     res.json({
       stats: {
@@ -37,8 +86,100 @@ router.get('/stats', async (_req, res, next) => {
         pendingBookings,
         activeServices,
         totalCustomers,
+        todayVisits: Number(todayVisitorRow?.total_visits || 0),
+        todayUniqueVisitors: Number(todayVisitorRow?.unique_visitors || 0),
         statusBreakdown
       }
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/visitors', async (_req, res, next) => {
+  try {
+    const todayRow = await queryOne(
+      `SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text AS today_date,
+              COALESCE(d.total_visits, 0)::int AS total_visits,
+              COALESCE(d.unique_visitors, 0)::int AS unique_visitors
+       FROM (SELECT 1) AS x
+       LEFT JOIN daily_visitor_stats d
+         ON d.visit_date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date`
+    );
+
+    const summaryRow = await queryOne(
+      `SELECT
+         COALESCE(SUM(total_visits), 0)::int AS total_visits_all,
+         COALESCE(SUM(unique_visitors), 0)::int AS unique_visitors_all,
+         COALESCE(SUM(CASE WHEN visit_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - INTERVAL '29 days' THEN total_visits ELSE 0 END), 0)::int AS total_visits_30d,
+         COALESCE(SUM(CASE WHEN visit_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - INTERVAL '29 days' THEN unique_visitors ELSE 0 END), 0)::int AS unique_visitors_30d
+       FROM daily_visitor_stats`
+    );
+
+    const daily = await queryAll(
+      `SELECT
+         gs::date::text AS date,
+         TO_CHAR(gs::date, 'DD Mon') AS label,
+         COALESCE(d.total_visits, 0)::int AS total_visits,
+         COALESCE(d.unique_visitors, 0)::int AS unique_visitors
+       FROM generate_series(
+         (NOW() AT TIME ZONE 'Asia/Kolkata')::date - INTERVAL '13 days',
+         (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
+         '1 day'::interval
+       ) AS gs
+       LEFT JOIN daily_visitor_stats d ON d.visit_date = gs::date
+       ORDER BY gs ASC`
+    );
+
+    const weekly = await queryAll(
+      `SELECT
+         ws::date::text AS week_start,
+         TO_CHAR(ws::date, 'DD Mon') AS label,
+         COALESCE(SUM(d.total_visits), 0)::int AS total_visits,
+         COALESCE(SUM(d.unique_visitors), 0)::int AS unique_visitors
+       FROM generate_series(
+         date_trunc('week', (NOW() AT TIME ZONE 'Asia/Kolkata')::date) - INTERVAL '7 weeks',
+         date_trunc('week', (NOW() AT TIME ZONE 'Asia/Kolkata')::date),
+         '1 week'::interval
+       ) AS ws
+       LEFT JOIN daily_visitor_stats d
+         ON date_trunc('week', d.visit_date) = ws
+       GROUP BY ws
+       ORDER BY ws ASC`
+    );
+
+    const monthly = await queryAll(
+      `SELECT
+         ms::date::text AS month_start,
+         TO_CHAR(ms::date, 'Mon YY') AS label,
+         COALESCE(SUM(d.total_visits), 0)::int AS total_visits,
+         COALESCE(SUM(d.unique_visitors), 0)::int AS unique_visitors
+       FROM generate_series(
+         date_trunc('month', (NOW() AT TIME ZONE 'Asia/Kolkata')::date) - INTERVAL '5 months',
+         date_trunc('month', (NOW() AT TIME ZONE 'Asia/Kolkata')::date),
+         '1 month'::interval
+       ) AS ms
+       LEFT JOIN daily_visitor_stats d
+         ON date_trunc('month', d.visit_date) = ms
+       GROUP BY ms
+       ORDER BY ms ASC`
+    );
+
+    res.json({
+      today: {
+        date: todayRow?.today_date,
+        totalVisits: Number(todayRow?.total_visits || 0),
+        uniqueVisitors: Number(todayRow?.unique_visitors || 0)
+      },
+      summary: {
+        totalVisitsAll: Number(summaryRow?.total_visits_all || 0),
+        uniqueVisitorsAll: Number(summaryRow?.unique_visitors_all || 0),
+        totalVisits30d: Number(summaryRow?.total_visits_30d || 0),
+        uniqueVisitors30d: Number(summaryRow?.unique_visitors_30d || 0)
+      },
+      daily,
+      weekly,
+      monthly
     });
   } catch (err) {
     next(err);
@@ -104,9 +245,11 @@ router.patch('/bookings/:id', async (req, res, next) => {
 router.get('/services', async (_req, res, next) => {
   try {
     const services = await queryAll(
-      `SELECT s.*, c.name AS category_name, c.slug AS category_slug
+      `SELECT s.*, c.name AS category_name, c.slug AS category_slug,
+              sub.name AS subcategory_name, sub.slug AS subcategory_slug
        FROM services s
        JOIN categories c ON s.category_id = c.id
+       LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
        ORDER BY s.id DESC`
     );
     res.json({ services });
@@ -119,6 +262,7 @@ router.post('/services', async (req, res, next) => {
   try {
     const {
       category_id,
+      subcategory_id,
       name,
       description,
       inclusions,
@@ -126,6 +270,7 @@ router.post('/services', async (req, res, next) => {
       original_price,
       price,
       image,
+      video_url,
       badge,
       service_mode,
       is_package
@@ -147,12 +292,13 @@ router.post('/services', async (req, res, next) => {
 
     const service = await queryOne(
       `INSERT INTO services (
-        category_id, name, slug, description, inclusions, duration_mins,
-        original_price, price, image, badge, service_mode, is_package, is_active
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1)
+        category_id, subcategory_id, name, slug, description, inclusions, duration_mins,
+        original_price, price, image, video_url, badge, service_mode, is_package, is_active
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1)
       RETURNING *`,
       [
         Number(category_id),
+        subcategory_id ? Number(subcategory_id) : null,
         name.trim(),
         slug,
         description?.trim() || '',
@@ -162,6 +308,7 @@ router.post('/services', async (req, res, next) => {
         Number(price),
         image?.trim() ||
           'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=700&q=80',
+        video_url?.trim() || null,
         badge?.trim() || null,
         service_mode || 'both',
         is_package ? 1 : 0
@@ -181,6 +328,7 @@ router.put('/services/:id', async (req, res, next) => {
 
     const {
       category_id,
+      subcategory_id,
       name,
       description,
       inclusions,
@@ -188,6 +336,7 @@ router.put('/services/:id', async (req, res, next) => {
       original_price,
       price,
       image,
+      video_url,
       badge,
       service_mode,
       is_package,
@@ -196,12 +345,13 @@ router.put('/services/:id', async (req, res, next) => {
 
     const service = await queryOne(
       `UPDATE services SET
-        category_id = $1, name = $2, description = $3, inclusions = $4, duration_mins = $5,
-        original_price = $6, price = $7, image = $8, badge = $9, service_mode = $10,
-        is_package = $11, is_active = $12
-       WHERE id = $13 RETURNING *`,
+        category_id = $1, subcategory_id = $2, name = $3, description = $4, inclusions = $5, duration_mins = $6,
+        original_price = $7, price = $8, image = $9, video_url = $10, badge = $11, service_mode = $12,
+        is_package = $13, is_active = $14
+       WHERE id = $15 RETURNING *`,
       [
         category_id !== undefined ? Number(category_id) : existing.category_id,
+        subcategory_id !== undefined ? (subcategory_id ? Number(subcategory_id) : null) : existing.subcategory_id,
         name !== undefined ? name.trim() : existing.name,
         description !== undefined ? description.trim() : existing.description,
         inclusions !== undefined ? inclusions.trim() : existing.inclusions,
@@ -209,6 +359,7 @@ router.put('/services/:id', async (req, res, next) => {
         original_price !== undefined ? Number(original_price) : existing.original_price,
         price !== undefined ? Number(price) : existing.price,
         image !== undefined ? image.trim() : existing.image,
+        video_url !== undefined ? (video_url ? video_url.trim() : null) : existing.video_url,
         badge !== undefined ? (badge ? badge.trim() : null) : existing.badge,
         service_mode !== undefined ? service_mode : existing.service_mode,
         is_package !== undefined ? (is_package ? 1 : 0) : existing.is_package,

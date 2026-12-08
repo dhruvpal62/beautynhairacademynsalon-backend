@@ -7,7 +7,14 @@ const router = Router();
 router.get('/categories', async (_req, res, next) => {
   try {
     const categories = await queryAll('SELECT * FROM categories ORDER BY sort_order ASC, id ASC');
-    res.json({ categories });
+    const subcategories = await queryAll(
+      'SELECT * FROM subcategories ORDER BY sort_order ASC, id ASC'
+    );
+    const enriched = categories.map((cat) => ({
+      ...cat,
+      subcategories: subcategories.filter((sub) => sub.category_id === cat.id)
+    }));
+    res.json({ categories: enriched, subcategories });
   } catch (err) {
     next(err);
   }
@@ -15,12 +22,15 @@ router.get('/categories', async (_req, res, next) => {
 
 router.get('/services', async (req, res, next) => {
   try {
-    const { category, search, mode, packagesOnly } = req.query;
+    const { category, subcategory, search, mode, packagesOnly } = req.query;
 
     let sql = `
-      SELECT s.*, c.name AS category_name, c.slug AS category_slug
+      SELECT s.*,
+             c.name AS category_name, c.slug AS category_slug,
+             sub.name AS subcategory_name, sub.slug AS subcategory_slug
       FROM services s
       JOIN categories c ON s.category_id = c.id
+      LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
       WHERE s.is_active = 1
     `;
     const params = [];
@@ -28,6 +38,11 @@ router.get('/services', async (req, res, next) => {
     if (category && category !== 'all') {
       params.push(category);
       sql += ` AND c.slug = $${params.length}`;
+    }
+
+    if (subcategory && subcategory !== 'all') {
+      params.push(subcategory);
+      sql += ` AND sub.slug = $${params.length}`;
     }
 
     if (mode && mode !== 'all') {
@@ -42,7 +57,7 @@ router.get('/services', async (req, res, next) => {
     if (search) {
       params.push(`%${search.trim()}%`);
       const p = `$${params.length}`;
-      sql += ` AND (s.name ILIKE ${p} OR s.description ILIKE ${p} OR c.name ILIKE ${p})`;
+      sql += ` AND (s.name ILIKE ${p} OR s.description ILIKE ${p} OR c.name ILIKE ${p} OR COALESCE(sub.name, '') ILIKE ${p})`;
     }
 
     sql += ' ORDER BY s.is_package DESC, s.reviews_count DESC, s.id ASC';

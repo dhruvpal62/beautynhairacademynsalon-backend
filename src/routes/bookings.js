@@ -1,8 +1,71 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
+import Razorpay from 'razorpay';
 import { query, queryAll, queryOne } from '../db.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 
 const router = Router();
+
+function getRazorpayClient() {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret || keyId.startsWith('rzp_test_xxx')) {
+    return null;
+  }
+  return {
+    keyId,
+    keySecret,
+    client: new Razorpay({ key_id: keyId, key_secret: keySecret })
+  };
+}
+
+async function calculateBookingTotals(items, couponCode) {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw Object.assign(new Error('Your cart is empty'), { status: 400 });
+  }
+
+  let subtotal = 0;
+  const resolvedItems = [];
+
+  for (const item of items) {
+    const svc = await queryOne(
+      'SELECT id, name, price FROM services WHERE id = $1 AND is_active = 1',
+      [item.service_id]
+    );
+    if (!svc) {
+      throw Object.assign(new Error(`Service ID ${item.service_id} is unavailable`), { status: 400 });
+    }
+    const qty = Math.max(1, Number(item.quantity || 1));
+    subtotal += Number(svc.price) * qty;
+    resolvedItems.push({
+      service_id: svc.id,
+      service_name: svc.name,
+      price: Number(svc.price),
+      quantity: qty
+    });
+  }
+
+  let discount = 0;
+  let appliedCoupon = null;
+
+  if (couponCode) {
+    const coupon = await queryOne(
+      'SELECT * FROM coupons WHERE UPPER(code) = $1 AND is_active = 1',
+      [couponCode.trim().toUpperCase()]
+    );
+    if (coupon && subtotal >= coupon.min_order) {
+      discount =
+        coupon.discount_type === 'percent'
+          ? Math.round((subtotal * coupon.discount_value) / 100)
+          : coupon.discount_value;
+      discount = Math.min(discount, coupon.max_discount, subtotal);
+      appliedCoupon = coupon.code;
+    }
+  }
+
+  const total = Math.max(0, subtotal - discount);
+  return { subtotal, discount, total, appliedCoupon, resolvedItems };
+}
 
 async function attachBookingItems(bookings) {
   const enriched = [];
@@ -18,113 +81,159 @@ async function attachBookingItems(bookings) {
   return enriched;
 }
 
-router.post('/', optionalAuth, async (req, res, next) => {
-  try {
-    const {
-      customer_name,
-      customer_phone,
-      customer_email,
-      city,
-      address,
-      service_mode,
+async function createBookingRecord(req, body, overrides = {}) {
+  const {
+    customer_name,
+    customer_phone,
+    customer_email,
+    city,
+    address,
+    service_mode,
+    booking_date,
+    time_slot,
+    items,
+    coupon_code,
+    payment_method,
+    notes
+  } = body || {};
+
+  if (!customer_name || !customer_phone || !city || !address || !booking_date || !time_slot) {
+    throw Object.assign(new Error('Please fill all required booking and address details'), {
+      status: 400
+    });
+  }
+
+  const { subtotal, discount, total, appliedCoupon, resolvedItems } = await calculateBookingTotals(
+    items,
+    coupon_code
+  );
+
+  const bookingCode = `BNH-${Math.floor(1000 + Math.random() * 9000)}`;
+  const paymentMethod = overrides.payment_method || (payment_method === 'Online' ? 'Online' : 'COD');
+  const paymentStatus = overrides.payment_status || (paymentMethod === 'Online' ? 'Paid' : 'Pending');
+  const status = overrides.status || 'Pending';
+
+  const booking = await queryOne(
+    `INSERT INTO bookings (
+      booking_code, user_id, customer_name, customer_phone, customer_email,
+      city, address, service_mode, booking_date, time_slot,
+      subtotal, discount, total, coupon_code, payment_method, payment_status, status,
+      razorpay_order_id, razorpay_payment_id, notes
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+    RETURNING *`,
+    [
+      bookingCode,
+      req.user?.id || null,
+      customer_name.trim(),
+      customer_phone.trim(),
+      customer_email?.trim() || null,
+      city.trim(),
+      address.trim(),
+      service_mode === 'salon' ? 'salon' : 'home',
       booking_date,
       time_slot,
-      items,
-      coupon_code,
-      payment_method,
-      notes
-    } = req.body || {};
+      subtotal,
+      discount,
+      total,
+      appliedCoupon,
+      paymentMethod,
+      paymentStatus,
+      status,
+      overrides.razorpay_order_id || null,
+      overrides.razorpay_payment_id || null,
+      notes?.trim() || null
+    ]
+  );
 
-    if (!customer_name || !customer_phone || !city || !address || !booking_date || !time_slot) {
-      return res.status(400).json({ error: 'Please fill all required booking and address details' });
-    }
+  for (const ri of resolvedItems) {
+    await query(
+      'INSERT INTO booking_items (booking_id, service_id, service_name, price, quantity) VALUES ($1, $2, $3, $4, $5)',
+      [booking.id, ri.service_id, ri.service_name, ri.price, ri.quantity]
+    );
+  }
 
-    if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ error: 'Your cart is empty' });
-    }
+  const [enriched] = await attachBookingItems([booking]);
+  return enriched;
+}
 
-    let subtotal = 0;
-    const resolvedItems = [];
+router.post('/', optionalAuth, async (req, res, next) => {
+  try {
+    const booking = await createBookingRecord(req, req.body);
+    res.status(201).json({ booking });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+});
 
-    for (const item of items) {
-      const svc = await queryOne(
-        'SELECT id, name, price FROM services WHERE id = $1 AND is_active = 1',
-        [item.service_id]
-      );
-      if (!svc) {
-        return res.status(400).json({ error: `Service ID ${item.service_id} is unavailable` });
-      }
-      const qty = Math.max(1, Number(item.quantity || 1));
-      subtotal += Number(svc.price) * qty;
-      resolvedItems.push({
-        service_id: svc.id,
-        service_name: svc.name,
-        price: Number(svc.price),
-        quantity: qty
+router.post('/razorpay/order', optionalAuth, async (req, res, next) => {
+  try {
+    const rzp = getRazorpayClient();
+    if (!rzp) {
+      return res.status(503).json({
+        error: 'Online payment is not configured yet. Please select Pay After Service (Cash/UPI).'
       });
     }
 
-    let discount = 0;
-    let appliedCoupon = null;
+    const { items, coupon_code } = req.body || {};
+    const { total } = await calculateBookingTotals(items, coupon_code);
 
-    if (coupon_code) {
-      const coupon = await queryOne(
-        'SELECT * FROM coupons WHERE UPPER(code) = $1 AND is_active = 1',
-        [coupon_code.trim().toUpperCase()]
-      );
-      if (coupon && subtotal >= coupon.min_order) {
-        discount =
-          coupon.discount_type === 'percent'
-            ? Math.round((subtotal * coupon.discount_value) / 100)
-            : coupon.discount_value;
-        discount = Math.min(discount, coupon.max_discount, subtotal);
-        appliedCoupon = coupon.code;
-      }
+    if (total <= 0) {
+      return res.status(400).json({ error: 'Order total must be greater than ₹0' });
     }
 
-    const total = Math.max(0, subtotal - discount);
-    const bookingCode = `BNH-${Math.floor(1000 + Math.random() * 9000)}`;
-    const paymentMethod = payment_method === 'Online' ? 'Online' : 'COD';
-    const paymentStatus = paymentMethod === 'Online' ? 'Paid' : 'Pending';
+    const order = await rzp.client.orders.create({
+      amount: Math.round(total * 100),
+      currency: 'INR',
+      receipt: `BNH-${Date.now()}`
+    });
 
-    const booking = await queryOne(
-      `INSERT INTO bookings (
-        booking_code, user_id, customer_name, customer_phone, customer_email,
-        city, address, service_mode, booking_date, time_slot,
-        subtotal, discount, total, coupon_code, payment_method, payment_status, status, notes
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'Pending', $17)
-      RETURNING *`,
-      [
-        bookingCode,
-        req.user?.id || null,
-        customer_name.trim(),
-        customer_phone.trim(),
-        customer_email?.trim() || null,
-        city.trim(),
-        address.trim(),
-        service_mode === 'salon' ? 'salon' : 'home',
-        booking_date,
-        time_slot,
-        subtotal,
-        discount,
-        total,
-        appliedCoupon,
-        paymentMethod,
-        paymentStatus,
-        notes?.trim() || null
-      ]
-    );
-
-    for (const ri of resolvedItems) {
-      await query(
-        'INSERT INTO booking_items (booking_id, service_id, service_name, price, quantity) VALUES ($1, $2, $3, $4, $5)',
-        [booking.id, ri.service_id, ri.service_name, ri.price, ri.quantity]
-      );
-    }
-
-    const [enriched] = await attachBookingItems([booking]);
-    res.status(201).json({ booking: enriched });
+    res.json({
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      keyId: rzp.keyId
+    });
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+});
+
+router.post('/razorpay/verify', optionalAuth, async (req, res, next) => {
+  try {
+    const rzp = getRazorpayClient();
+    if (!rzp) {
+      return res.status(503).json({ error: 'Razorpay is not configured on the server' });
+    }
+
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, bookingPayload } =
+      req.body || {};
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ error: 'Missing Razorpay payment verification fields' });
+    }
+
+    const expected = crypto
+      .createHmac('sha256', rzp.keySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+
+    if (expected !== razorpay_signature) {
+      return res.status(400).json({ error: 'Invalid payment signature' });
+    }
+
+    const booking = await createBookingRecord(req, bookingPayload, {
+      payment_method: 'Online',
+      payment_status: 'Paid',
+      status: 'Confirmed',
+      razorpay_order_id,
+      razorpay_payment_id
+    });
+
+    res.status(201).json({ booking });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 });
