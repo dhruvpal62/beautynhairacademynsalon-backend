@@ -543,4 +543,100 @@ router.patch('/inquiries/contact/:id', async (req, res, next) => {
   }
 });
 
+// ================= CAREERS & JOB APPLICATIONS =================
+router.get('/careers', async (_req, res, next) => {
+  try {
+    const vacancies = await queryAll('SELECT * FROM job_vacancies ORDER BY id DESC');
+    const applications = await queryAll('SELECT * FROM job_applications ORDER BY id DESC');
+    res.json({ vacancies, applications });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/careers/vacancies', async (req, res, next) => {
+  try {
+    const { title, department, location, job_type, experience, salary_range, description } =
+      req.body || {};
+    if (!title?.trim()) {
+      return res.status(400).json({ error: 'Job title is required' });
+    }
+    const vacancy = await queryOne(
+      `INSERT INTO job_vacancies
+        (title, department, location, job_type, experience, salary_range, description)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING *`,
+      [
+        title.trim(),
+        department?.trim() || 'Salon & Beauty',
+        location?.trim() || 'Mayur Vihar Phase 1, New Delhi',
+        job_type?.trim() || 'Full-Time',
+        experience?.trim() || '1-3 Years',
+        salary_range?.trim() || '',
+        description?.trim() || ''
+      ]
+    );
+    res.status(201).json({ vacancy });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/careers/vacancies/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM job_vacancies WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Vacancy not found' });
+
+    const { title, department, location, job_type, experience, salary_range, description, is_active } =
+      req.body || {};
+    const vacancy = await queryOne(
+      `UPDATE job_vacancies
+       SET title = $1, department = $2, location = $3, job_type = $4,
+           experience = $5, salary_range = $6, description = $7, is_active = $8
+       WHERE id = $9
+       RETURNING *`,
+      [
+        title !== undefined ? title.trim() : existing.title,
+        department !== undefined ? department.trim() : existing.department,
+        location !== undefined ? location.trim() : existing.location,
+        job_type !== undefined ? job_type.trim() : existing.job_type,
+        experience !== undefined ? experience.trim() : existing.experience,
+        salary_range !== undefined ? salary_range.trim() : existing.salary_range,
+        description !== undefined ? description.trim() : existing.description,
+        is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active,
+        existing.id
+      ]
+    );
+    res.json({ vacancy });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/careers/vacancies/:id', async (req, res, next) => {
+  try {
+    await query('DELETE FROM job_vacancies WHERE id = $1', [req.params.id]);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/careers/applications/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM job_applications WHERE id = $1', [
+      req.params.id
+    ]);
+    if (!existing) return res.status(404).json({ error: 'Application not found' });
+    const nextStatus = req.body?.status || 'Shortlisted';
+    const application = await queryOne(
+      'UPDATE job_applications SET status = $1 WHERE id = $2 RETURNING *',
+      [nextStatus, existing.id]
+    );
+    res.json({ application });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

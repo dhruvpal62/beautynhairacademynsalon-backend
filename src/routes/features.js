@@ -1,9 +1,24 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import multer from 'multer';
+import { v2 as cloudinary } from 'cloudinary';
 import { query, queryAll, queryOne } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
+const resumeUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }
+});
+
+function configureCloudinary() {
+  const cloud_name = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  const api_key = process.env.CLOUDINARY_API_KEY?.trim();
+  const api_secret = process.env.CLOUDINARY_API_SECRET?.trim();
+  if (!cloud_name || !api_key || !api_secret) return false;
+  cloudinary.config({ cloud_name, api_key, api_secret });
+  return true;
+}
 
 // ================= SAVED ADDRESSES =================
 router.get('/addresses', requireAuth, async (req, res, next) => {
@@ -131,6 +146,83 @@ router.post('/analytics/visit', async (req, res, next) => {
       totalVisits: Number(statsRow.total_visits),
       uniqueVisitors: Number(statsRow.unique_visitors)
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ================= CAREERS (VACANCIES & RESUME APPLY) =================
+router.get('/careers', async (_req, res, next) => {
+  try {
+    const vacancies = await queryAll(
+      'SELECT * FROM job_vacancies WHERE is_active = 1 ORDER BY id DESC'
+    );
+    res.json({ vacancies });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/careers/apply', resumeUpload.single('resume'), async (req, res, next) => {
+  try {
+    const {
+      vacancy_id,
+      job_title,
+      applicant_name,
+      phone,
+      email,
+      city,
+      experience,
+      cover_note
+    } = req.body || {};
+
+    if (!applicant_name?.trim() || !phone?.trim() || !email?.trim() || !job_title?.trim()) {
+      return res
+        .status(400)
+        .json({ error: 'Name, mobile number, email, and job role are required' });
+    }
+
+    let resumeUrl = null;
+    if (req.file) {
+      if (!configureCloudinary()) {
+        return res
+          .status(503)
+          .json({ error: 'Resume upload service is not configured on the server' });
+      }
+      const uploaded = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          {
+            folder: 'bnh-resumes',
+            resource_type: 'auto',
+            use_filename: true,
+            unique_filename: true
+          },
+          (err, result) => (err ? reject(err) : resolve(result))
+        );
+        stream.end(req.file.buffer);
+      });
+      resumeUrl = uploaded.secure_url;
+    }
+
+    const application = await queryOne(
+      `INSERT INTO job_applications
+        (vacancy_id, job_title, applicant_name, phone, email, city, experience, cover_note, resume_url)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING *`,
+      [
+        vacancy_id ? Number(vacancy_id) : null,
+        job_title.trim(),
+        applicant_name.trim(),
+        phone.trim(),
+        email.trim(),
+        city?.trim() || 'Delhi NCR',
+        experience?.trim() || '',
+        cover_note?.trim() || '',
+        resumeUrl
+      ]
+    );
+
+    res.status(201).json({ application });
   } catch (err) {
     next(err);
   }

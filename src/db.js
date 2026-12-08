@@ -38,61 +38,70 @@ export async function queryAll(text, params = []) {
 
 const IMAGE_POOLS = {
   waxing: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733556/bnh-services/bnh_custom_waxing.jpg',
     'https://images.unsplash.com/photo-1519823551278-64ac92734fb1?auto=format&fit=crop&w=600&q=80',
     'https://images.unsplash.com/photo-1515377905703-c4788e51af15?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1509967419530-da38b4704bc6?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80'
   ],
   facial: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733557/bnh-services/bnh_custom_hydraglo_facial.jpg',
     'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=600&q=80',
     'https://images.unsplash.com/photo-1512290923902-8a9f81dc236c?auto=format&fit=crop&w=600&q=80',
     'https://images.unsplash.com/photo-1596755389378-c31d21fd1273?auto=format&fit=crop&w=600&q=80',
     'https://images.unsplash.com/photo-1552693673-1bf958298935?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1616394584738-fc6e612e71b9?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1598440947619-2c35fc9aa908?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1616394584738-fc6e612e71b9?auto=format&fit=crop&w=600&q=80'
   ],
   mani: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733558/bnh-services/bnh_custom_manipedi.jpg',
     'https://images.unsplash.com/photo-1604654894610-df63bc536371?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1632345031435-8727f6897d53?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1522337660859-02fbefca4702?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1632345031435-8727f6897d53?auto=format&fit=crop&w=600&q=80'
   ],
   pedi: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733558/bnh-services/bnh_custom_manipedi.jpg',
     'https://images.unsplash.com/photo-1519014816548-bf5fe059798b?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1604654894610-df63bc536371?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=600&q=80'
   ],
   hair: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733559/bnh-services/bnh_custom_hair_spa.jpg',
     'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=600&q=80',
     'https://images.unsplash.com/photo-1562322140-8baeececf3df?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1595476108010-b4d1f102b1b1?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1595476108010-b4d1f102b1b1?auto=format&fit=crop&w=600&q=80'
   ],
   spa: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733554/bnh-services/bnh_custom_spa.png',
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733564/bnh-services/bnh_custom_body_polishing.jpg',
     'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1519824145371-296894a0daa9?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1600334089648-b0d9d3028eb2?auto=format&fit=crop&w=600&q=80',
+    'https://images.unsplash.com/photo-1600334089648-b0d9d3028eb2?auto=format&fit=crop&w=600&q=80'
+  ],
+  polishing: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733564/bnh-services/bnh_custom_body_polishing.jpg',
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733554/bnh-services/bnh_custom_spa.png',
     'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=600&q=80'
   ],
   laser: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733566/bnh-services/bnh_custom_laser.jpg',
     'https://images.unsplash.com/photo-1512290923902-8a9f81dc236c?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=600&q=80',
     'https://images.unsplash.com/photo-1616394584738-fc6e612e71b9?auto=format&fit=crop&w=600&q=80'
   ],
   toning: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733567/bnh-services/bnh_custom_body_toning.jpg',
     'https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=600&q=80'
   ],
   makeup: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733563/bnh-services/bnh_custom_bridal_makeup.jpg',
     'https://images.unsplash.com/photo-1487412947147-5cebf100ffc2?auto=format&fit=crop&w=600&q=80',
     'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?auto=format&fit=crop&w=600&q=80'
   ],
   bridal: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733563/bnh-services/bnh_custom_bridal_makeup.jpg',
     'https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80',
-    'https://images.unsplash.com/photo-1487412947147-5cebf100ffc2?auto=format&fit=crop&w=600&q=80'
+    'https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80'
+  ],
+  threading: [
+    'https://res.cloudinary.com/hv2c92zk/image/upload/v1796733565/bnh-services/bnh_custom_threading_cleanup.jpg',
+    'https://images.unsplash.com/photo-1516975080664-ed2fc6a32937?auto=format&fit=crop&w=600&q=80'
   ]
 };
 
@@ -116,12 +125,13 @@ function getServiceImage(mainCatSlug, subCatSlug, name, idx = 0) {
   if (n.includes('pedicure') || n.includes('feet') || n.includes('foot')) return pickFrom(IMAGE_POOLS.pedi, idx);
   if (n.includes('manicure') || n.includes('mani') || n.includes('nail')) return pickFrom(IMAGE_POOLS.mani, idx);
   if (n.includes('wax')) return pickFrom(IMAGE_POOLS.waxing, idx);
-  if (n.includes('threading') || n.includes('eyebrow') || n.includes('forehead')) return 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=600&q=80';
+  if (n.includes('threading') || n.includes('eyebrow') || n.includes('forehead')) return pickFrom(IMAGE_POOLS.threading, idx);
 
   // Category / Subcategory fallbacks
   if (mainCatSlug === 'laser') return pickFrom(IMAGE_POOLS.laser, idx);
   if (mainCatSlug === 'body-toning') return pickFrom(IMAGE_POOLS.toning, idx);
-  if (mainCatSlug === 'spa' || mainCatSlug === 'body-polishing' || subCatSlug.includes('polishing')) return pickFrom(IMAGE_POOLS.spa, idx);
+  if (mainCatSlug === 'body-polishing' || subCatSlug.includes('polishing')) return pickFrom(IMAGE_POOLS.polishing, idx);
+  if (mainCatSlug === 'spa') return pickFrom(IMAGE_POOLS.spa, idx);
   if (mainCatSlug === 'makeup') return pickFrom(IMAGE_POOLS.makeup, idx);
   if (mainCatSlug === 'hydraglo-facial' || subCatSlug.includes('facial') || subCatSlug.includes('clean-up')) return pickFrom(IMAGE_POOLS.facial, idx);
 
@@ -292,6 +302,34 @@ export async function initDatabase() {
       last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       visit_count INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY (visit_date, visitor_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS job_vacancies (
+      id SERIAL PRIMARY KEY,
+      title TEXT NOT NULL,
+      department TEXT DEFAULT 'Salon & Beauty',
+      location TEXT NOT NULL DEFAULT 'Mayur Vihar Phase 1, New Delhi',
+      job_type TEXT NOT NULL DEFAULT 'Full-Time',
+      experience TEXT DEFAULT '1-3 Years',
+      salary_range TEXT,
+      description TEXT,
+      is_active INTEGER DEFAULT 1,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS job_applications (
+      id SERIAL PRIMARY KEY,
+      vacancy_id INTEGER REFERENCES job_vacancies(id) ON DELETE SET NULL,
+      job_title TEXT NOT NULL,
+      applicant_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      email TEXT NOT NULL,
+      city TEXT DEFAULT 'Delhi NCR',
+      experience TEXT,
+      cover_note TEXT,
+      resume_url TEXT,
+      status TEXT NOT NULL DEFAULT 'Pending',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_order_id TEXT;
