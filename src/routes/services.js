@@ -165,14 +165,18 @@ export async function validateAndComputeCoupon(code, subtotal, customerPhone = '
 router.get('/coupons/public', async (_req, res, next) => {
   try {
     const coupons = await queryAll(
-      `SELECT id, code, discount_type, discount_value, min_order, max_discount,
-              max_uses_per_user, expires_at, description
-       FROM coupons
-       WHERE is_active = 1
-         AND COALESCE(is_public, 1) = 1
-         AND COALESCE(NULLIF(TRIM(allowed_phone), ''), '') = ''
-         AND (expires_at IS NULL OR expires_at = '' OR expires_at >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text)
-       ORDER BY id DESC`
+      `SELECT c.id, c.code, c.discount_type, c.discount_value, c.min_order, c.max_discount,
+              c.max_uses_per_user, c.max_total_uses, c.expires_at, c.description
+       FROM coupons c
+       WHERE c.is_active = 1
+         AND COALESCE(c.is_public, 1) = 1
+         AND COALESCE(NULLIF(TRIM(c.allowed_phone), ''), '') = ''
+         AND (c.expires_at IS NULL OR c.expires_at = '' OR c.expires_at >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text)
+         AND (
+           COALESCE(c.max_total_uses, 0) = 0 OR
+           (SELECT COUNT(*)::int FROM bookings b WHERE UPPER(TRIM(COALESCE(b.coupon_code, ''))) = UPPER(c.code) AND b.status != 'Cancelled') < c.max_total_uses
+         )
+       ORDER BY c.id DESC`
     );
     res.json({ coupons });
   } catch (err) {
