@@ -70,6 +70,7 @@ export const SUBCATEGORIES = [
   ['salon', 'Hair', 'hair', 8],
   ['salon', 'Threading & Face Wax', 'threading-face-wax', 9],
   ['salon', 'Insta Light Pack', 'insta-light-pack', 10],
+  ['salon', 'Botox & Hair Treatments', 'botox-hair-treatments', 11],
 
   // Spa (4 subcategories)
   ['spa', 'Korean & Luxury Spa', 'korean-luxury-spa', 1],
@@ -222,13 +223,26 @@ export const ALL_SERVICES = [
   ['salon', 'hair', 'Head Massage (30 mins)', 'Deep tissue head, neck & shoulder tension release massage', 30, 589, 238, '60% OFF', 0],
   ['salon', 'hair', 'Henna Application', "Even henna paste application using customer's own product", 45, 299, 180, '40% OFF', 0],
 
-  // ================= SALON -> THREADING & FACE WAX (6) =================
+  // ================= SALON -> THREADING & FACE WAX (13) =================
   ['salon', 'threading-face-wax', 'Threading (Eyebrows / Forehead / Face)', 'Precision organic cotton threading for eyebrows, upper lip, or face', 10, 40, 30, '25% OFF', 0],
   ['salon', 'threading-face-wax', 'Face Wax (Korean Bean Peel-Off)', 'Korean bean peel-off painless wax for delicate facial skin', 20, 99, 71, '28% OFF', 0],
   ['salon', 'threading-face-wax', 'Eyebrows Threading Add-On', 'Quick precision eyebrow shaping with organic thread', 7, 49, 42, '14% OFF', 0],
   ['salon', 'threading-face-wax', 'Upper Lips Threading Add-On', 'Quick organic thread hair removal for upper lips', 5, 49, 30, '39% OFF', 0],
   ['salon', 'threading-face-wax', 'Forehead Threading Add-On', 'Clean hair removal and shaping for forehead area', 5, 49, 30, '39% OFF', 0],
+  ['salon', 'threading-face-wax', 'Chin & Jawline Threading', 'Gentle organic thread hair removal for chin & jawline', 5, 49, 30, '39% OFF', 0],
+  ['salon', 'threading-face-wax', 'Sidelocks / Sideburns Threading', 'Neat facial framing by removing sidelock & cheek fuzz', 10, 69, 49, '29% OFF', 0],
+  ['salon', 'threading-face-wax', 'Full Face Threading (Brows + Lip + Chin + Forehead)', 'Complete organic facial threading for smooth makeup-ready skin', 20, 199, 129, 'Bestseller • 35% OFF', 0],
+  ['salon', 'threading-face-wax', 'Eyebrow + Upper Lip + Chin Combo', 'Quick 3-zone facial threading grooming combo', 15, 129, 89, '31% OFF', 0],
   ['salon', 'threading-face-wax', 'Upper Lips Waxing Add-On (Face)', 'Quick peel-off wax for upper lip hair removal', 5, 100, 76, '24% OFF', 0],
+  ['salon', 'threading-face-wax', 'Chin & Jawline Peel-Off Face Wax', 'Low-temp gentle peel-off wax for coarse chin hair', 10, 119, 79, '34% OFF', 0],
+  ['salon', 'threading-face-wax', 'Full Face Painless Rica / Bean Peel-Off Wax', 'Complete facial hair removal with soothing aloe post-wax gel', 25, 299, 199, 'Bestseller • 33% OFF', 0],
+  ['salon', 'threading-face-wax', 'Nose & Ear Safe Hair Waxing', 'Hygienic warm bean-wax tip removal for nostrils & outer ear', 10, 149, 99, '34% OFF', 0],
+
+  // ================= SALON -> BOTOX & HAIR TREATMENTS (4) =================
+  ['salon', 'botox-hair-treatments', 'Hair Botox Smoothing & Repair Treatment', 'Deep keratin-collagen infusion to eliminate frizz, seal split ends & add mirror shine', 120, 4999, 2999, 'Bestseller • 40% OFF', 0],
+  ['salon', 'botox-hair-treatments', 'Korean Cysteine & Keratin Smoothing', 'Formaldehyde-free protein smoothing for silky manageable hair up to 4 months', 120, 5499, 3499, '36% OFF', 0],
+  ['salon', 'botox-hair-treatments', 'Nanoplastia Hair Reconstruction', 'Organic amino-acid hair straightening & deep nourishment for damaged hair', 150, 6499, 3999, 'Signature • 38% OFF', 0],
+  ['salon', 'botox-hair-treatments', 'Express Botox Frizz Control Spa', '60-minute deep-conditioning botox ampoule mask & steam ritual', 60, 2499, 1499, '40% OFF', 0],
 
   // ================= SALON -> INSTA LIGHT PACK (4) =================
   ['salon', 'insta-light-pack', 'Underarms Insta Light Pack', 'Instant skin brightening and tan removal pack for underarms', 25, 999, 249, '75% OFF', 0],
@@ -256,6 +270,7 @@ export const ALL_SERVICES = [
   ['hydraglo-facial', 'derma-clinical-facials', 'Derma Hydration Boost Ceramide Facial', 'Ceramides + Hyaluronic ampoule infusion for dry, flaky, dehydrated skin', 90, 4199, 1999, '52% OFF', 0],
   ['hydraglo-facial', 'derma-clinical-facials', 'Derma Glutathione Glow Routine Facial', 'Medical-grade Glutathione & Kojic Acid brightening for dark spots & tan', 90, 2999, 1099, '63% OFF', 0],
   ['hydraglo-facial', 'collagen-anti-ageing', 'Derma Age-Lift RF Tightening Facial', 'Collagen-boosting RF waves & peptide serum to lift jawline and fine lines', 90, 4199, 1999, '52% OFF', 0],
+  ['hydraglo-facial', 'collagen-anti-ageing', 'Face Botox-Effect Peptide Lift Facial', 'Non-invasive argireline peptide + cryo-lift treatment to smooth expression lines', 90, 4499, 2299, 'New • 49% OFF', 0],
   ['hydraglo-facial', 'collagen-anti-ageing', 'Bridal Pre-Event HydraGlo + Neck Combo', 'Full face + neck + decollete HydraGlo brightening before wedding functions', 105, 5999, 2999, 'Combo • 50% OFF', 1],
 
   // ================= 4. LASER (9) =================

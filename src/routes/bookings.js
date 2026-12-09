@@ -261,6 +261,45 @@ router.get('/my', requireAuth, async (req, res, next) => {
   }
 });
 
+router.get('/review-eligibility', requireAuth, async (req, res, next) => {
+  try {
+    const userPhone = String(req.user.phone || '').trim();
+    const completedRows = await queryAll(
+      `SELECT bi.service_id, COALESCE(SUM(bi.quantity), 0)::int AS completed_qty
+       FROM booking_items bi
+       JOIN bookings b ON b.id = bi.booking_id
+       WHERE (b.user_id = $1 OR ($2 <> '' AND b.customer_phone = $2))
+         AND b.status = 'Completed'
+       GROUP BY bi.service_id`,
+      [req.user.id, userPhone]
+    );
+
+    const reviewedRows = await queryAll(
+      `SELECT service_id, COUNT(*)::int AS reviewed_qty
+       FROM reviews
+       WHERE user_id = $1
+       GROUP BY service_id`,
+      [req.user.id]
+    );
+
+    const reviewedMap = new Map(reviewedRows.map((r) => [r.service_id, Number(r.reviewed_qty)]));
+    const eligibility = {};
+    for (const row of completedRows) {
+      const completedQty = Number(row.completed_qty || 0);
+      const reviewedQty = reviewedMap.get(row.service_id) || 0;
+      eligibility[row.service_id] = {
+        completedQty,
+        reviewedQty,
+        remaining: Math.max(0, completedQty - reviewedQty)
+      };
+    }
+
+    res.json({ eligibility });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/track', optionalAuth, async (req, res, next) => {
   try {
     const { code, phone } = req.query;

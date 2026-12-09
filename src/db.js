@@ -342,6 +342,8 @@ export async function initDatabase() {
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_total_uses INTEGER DEFAULT 0;
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS expires_at TEXT;
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS description TEXT;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS is_featured INTEGER DEFAULT 0;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS is_verified INTEGER DEFAULT 1;
   `);
 
   await seedInitialData();

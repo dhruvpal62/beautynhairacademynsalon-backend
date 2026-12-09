@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { query, queryAll, queryOne } from '../db.js';
-import { optionalAuth } from '../middleware/auth.js';
+import { optionalAuth, requireAuth } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -199,6 +199,26 @@ router.post('/coupons/validate', async (req, res, next) => {
   }
 });
 
+router.get('/reviews/public', async (_req, res, next) => {
+  try {
+    const reviews = await queryAll(
+      `SELECT r.id, r.service_id, r.author_name, r.rating, r.comment, r.is_featured, r.is_verified, r.created_at,
+              s.name AS service_name, s.slug AS service_slug,
+              c.slug AS category_slug, sc.slug AS subcategory_slug
+       FROM reviews r
+       JOIN services s ON s.id = r.service_id
+       LEFT JOIN categories c ON c.id = s.category_id
+       LEFT JOIN subcategories sc ON sc.id = s.subcategory_id
+       WHERE r.rating >= 4
+       ORDER BY r.is_featured DESC, r.rating DESC, r.id DESC
+       LIMIT 12`
+    );
+    res.json({ reviews });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/services/:id/reviews', async (req, res, next) => {
   try {
     const reviews = await queryAll(
@@ -211,12 +231,40 @@ router.get('/services/:id/reviews', async (req, res, next) => {
   }
 });
 
-router.post('/services/:id/reviews', optionalAuth, async (req, res, next) => {
+router.post('/services/:id/reviews', requireAuth, async (req, res, next) => {
   try {
     const svc = await queryOne('SELECT id, rating, reviews_count FROM services WHERE id = $1', [
       req.params.id
     ]);
     if (!svc) return res.status(404).json({ error: 'Service not found' });
+
+    const userPhone = String(req.user.phone || '').trim();
+    const completedRow = await queryOne(
+      `SELECT COALESCE(SUM(bi.quantity), 0)::int AS completed_qty
+       FROM booking_items bi
+       JOIN bookings b ON b.id = bi.booking_id
+       WHERE (b.user_id = $1 OR ($2 <> '' AND b.customer_phone = $2))
+         AND b.status = 'Completed'
+         AND bi.service_id = $3`,
+      [req.user.id, userPhone, svc.id]
+    );
+    const completedQty = Number(completedRow?.completed_qty || 0);
+    if (completedQty <= 0) {
+      return res.status(403).json({
+        error: 'Only customers who have completed this service can submit a review.'
+      });
+    }
+
+    const existingRow = await queryOne(
+      'SELECT COUNT(*)::int AS count FROM reviews WHERE service_id = $1 AND user_id = $2',
+      [svc.id, req.user.id]
+    );
+    const existingCount = Number(existingRow?.count || 0);
+    if (existingCount >= completedQty) {
+      return res.status(403).json({
+        error: `You have already submitted ${existingCount} review(s) for your ${completedQty} completed service(s).`
+      });
+    }
 
     const { author_name, rating, comment } = req.body || {};
     const cleanComment = String(comment || '').trim();
@@ -228,8 +276,9 @@ router.post('/services/:id/reviews', optionalAuth, async (req, res, next) => {
     }
 
     const review = await queryOne(
-      'INSERT INTO reviews (service_id, user_id, author_name, rating, comment) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-      [svc.id, req.user?.id || null, cleanAuthor, numRating, cleanComment]
+      `INSERT INTO reviews (service_id, user_id, author_name, rating, comment, is_featured, is_verified)
+       VALUES ($1, $2, $3, $4, $5, $6, 1) RETURNING *`,
+      [svc.id, req.user.id, cleanAuthor, numRating, cleanComment, numRating >= 4 ? 1 : 0]
     );
 
     const newCount = Number(svc.reviews_count) + 1;

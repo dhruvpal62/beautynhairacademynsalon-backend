@@ -816,4 +816,111 @@ router.get('/careers/applications/:id/resume', async (req, res, next) => {
   }
 });
 
+// ================= REVIEWS MANAGEMENT =================
+router.get('/reviews', async (_req, res, next) => {
+  try {
+    const reviews = await queryAll(
+      `SELECT r.*, s.name AS service_name
+       FROM reviews r
+       LEFT JOIN services s ON s.id = r.service_id
+       ORDER BY r.id DESC`
+    );
+    res.json({ reviews });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/reviews', async (req, res, next) => {
+  try {
+    const { service_id, author_name, rating, comment, is_featured } = req.body || {};
+    const svc = await queryOne('SELECT id, rating, reviews_count FROM services WHERE id = $1', [
+      Number(service_id)
+    ]);
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+
+    const cleanAuthor = String(author_name || '').trim();
+    const cleanComment = String(comment || '').trim();
+    const numRating = Math.min(5, Math.max(1, Number(rating || 5)));
+    if (!cleanAuthor || !cleanComment) {
+      return res.status(400).json({ error: 'Customer name and review comment are required' });
+    }
+
+    const review = await queryOne(
+      `INSERT INTO reviews (service_id, user_id, author_name, rating, comment, is_featured, is_verified)
+       VALUES ($1, NULL, $2, $3, $4, $5, 1) RETURNING *`,
+      [svc.id, cleanAuthor, numRating, cleanComment, is_featured ? 1 : 0]
+    );
+
+    const newCount = Number(svc.reviews_count) + 1;
+    const newRating = Number(
+      ((Number(svc.rating) * Number(svc.reviews_count) + numRating) / newCount).toFixed(1)
+    );
+    await query('UPDATE services SET rating = $1, reviews_count = $2 WHERE id = $3', [
+      newRating,
+      newCount,
+      svc.id
+    ]);
+
+    const enriched = await queryOne(
+      `SELECT r.*, s.name AS service_name
+       FROM reviews r
+       LEFT JOIN services s ON s.id = r.service_id
+       WHERE r.id = $1`,
+      [review.id]
+    );
+    res.status(201).json({ review: enriched });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/reviews/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM reviews WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Review not found' });
+
+    const { service_id, author_name, rating, comment, is_featured } = req.body || {};
+    const nextServiceId = service_id ? Number(service_id) : existing.service_id;
+    const cleanAuthor = String(author_name ?? existing.author_name).trim();
+    const cleanComment = String(comment ?? existing.comment).trim();
+    const numRating = Math.min(5, Math.max(1, Number(rating ?? existing.rating)));
+    const nextFeatured =
+      is_featured !== undefined ? (is_featured ? 1 : 0) : existing.is_featured || 0;
+
+    if (!cleanAuthor || !cleanComment) {
+      return res.status(400).json({ error: 'Customer name and review comment are required' });
+    }
+
+    await query(
+      `UPDATE reviews
+       SET service_id = $1, author_name = $2, rating = $3, comment = $4, is_featured = $5
+       WHERE id = $6`,
+      [nextServiceId, cleanAuthor, numRating, cleanComment, nextFeatured, req.params.id]
+    );
+
+    const updated = await queryOne(
+      `SELECT r.*, s.name AS service_name
+       FROM reviews r
+       LEFT JOIN services s ON s.id = r.service_id
+       WHERE r.id = $1`,
+      [req.params.id]
+    );
+    res.json({ review: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/reviews/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT id FROM reviews WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Review not found' });
+    await query('DELETE FROM reviews WHERE id = $1', [req.params.id]);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;
