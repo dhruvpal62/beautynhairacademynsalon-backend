@@ -48,7 +48,13 @@ app.use(
     credentials: true
   })
 );
-app.use(express.json());
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/', (_req, res) => {
   res.json({ status: 'ok', service: 'B&H Beauty & Hair API (Supabase PostgreSQL)', health: '/api/health' });

@@ -6,6 +6,19 @@ import { requireAuth, signToken } from '../middleware/auth.js';
 const router = Router();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RATE_BUCKETS = new Map();
+
+function isRateLimited(key, maxHits, windowMs) {
+  const now = Date.now();
+  const hits = (RATE_BUCKETS.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (hits.length >= maxHits) {
+    RATE_BUCKETS.set(key, hits);
+    return true;
+  }
+  hits.push(now);
+  RATE_BUCKETS.set(key, hits);
+  return false;
+}
 
 function normalizePhone(raw) {
   const digits = String(raw || '').replace(/\D/g, '');
@@ -52,6 +65,11 @@ router.post('/send-otp', async (req, res, next) => {
     const phone = normalizePhone(req.body?.phone);
     if (phone.length !== 10) {
       return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number' });
+    }
+    if (isRateLimited(`send:${phone}:${req.ip}`, 5, 10 * 60 * 1000)) {
+      return res
+        .status(429)
+        .json({ error: 'Too many OTP requests. Please wait a few minutes and try again.' });
     }
 
     const existingUser = await queryOne('SELECT id, name FROM users WHERE phone = $1', [phone]);
@@ -110,6 +128,11 @@ router.post('/resend-otp', async (req, res, next) => {
     if (phone.length !== 10) {
       return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number' });
     }
+    if (isRateLimited(`send:${phone}:${req.ip}`, 5, 10 * 60 * 1000)) {
+      return res
+        .status(429)
+        .json({ error: 'Too many OTP requests. Please wait a few minutes and try again.' });
+    }
 
     const cfg = getFast2SmsOtpConfig();
     if (cfg) {
@@ -143,6 +166,11 @@ router.post('/verify-otp', async (req, res, next) => {
 
     if (phone.length !== 10 || !otp) {
       return res.status(400).json({ error: 'Mobile number and OTP are required' });
+    }
+    if (isRateLimited(`verify:${phone}:${req.ip}`, 10, 10 * 60 * 1000)) {
+      return res
+        .status(429)
+        .json({ error: 'Too many failed OTP attempts. Please request a new OTP later.' });
     }
 
     const cfg = getFast2SmsOtpConfig();

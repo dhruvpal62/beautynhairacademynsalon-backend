@@ -438,7 +438,19 @@ router.patch('/beauticians/:id', async (req, res, next) => {
 // Coupons
 router.get('/coupons', async (_req, res, next) => {
   try {
-    const coupons = await queryAll('SELECT * FROM coupons ORDER BY id DESC');
+    const coupons = await queryAll(
+      `SELECT
+         c.*,
+         COUNT(b.id)::int AS usage_count,
+         COALESCE(SUM(b.discount), 0)::int AS total_discount_given,
+         COALESCE(SUM(b.total), 0)::int AS total_order_value
+       FROM coupons c
+       LEFT JOIN bookings b
+         ON UPPER(TRIM(COALESCE(b.coupon_code, ''))) = UPPER(c.code)
+        AND b.status != 'Cancelled'
+       GROUP BY c.id
+       ORDER BY c.id DESC`
+    );
     res.json({ coupons });
   } catch (err) {
     next(err);
@@ -447,18 +459,40 @@ router.get('/coupons', async (_req, res, next) => {
 
 router.post('/coupons', async (req, res, next) => {
   try {
-    const { code, discount_type, discount_value, min_order, max_discount } = req.body || {};
+    const {
+      code,
+      discount_type,
+      discount_value,
+      min_order,
+      max_discount,
+      is_public,
+      allowed_phone,
+      max_uses_per_user,
+      max_total_uses,
+      expires_at,
+      description
+    } = req.body || {};
     if (!code || !discount_value) {
       return res.status(400).json({ error: 'Code and discount value are required' });
     }
+    const cleanPhone = String(allowed_phone || '').replace(/\D/g, '').slice(-10);
     const coupon = await queryOne(
-      'INSERT INTO coupons (code, discount_type, discount_value, min_order, max_discount) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      `INSERT INTO coupons (
+        code, discount_type, discount_value, min_order, max_discount,
+        is_public, allowed_phone, max_uses_per_user, max_total_uses, expires_at, description
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
       [
         code.trim().toUpperCase(),
         discount_type === 'flat' ? 'flat' : 'percent',
         Number(discount_value),
         Number(min_order || 0),
-        Number(max_discount || 1000)
+        Number(max_discount || 1000),
+        is_public === false || is_public === 0 ? 0 : 1,
+        cleanPhone || null,
+        Number(max_uses_per_user || 0),
+        Number(max_total_uses || 0),
+        expires_at?.trim() || null,
+        description?.trim() || null
       ]
     );
     res.status(201).json({ coupon });
@@ -481,6 +515,97 @@ router.patch('/coupons/:id', async (req, res, next) => {
       [nextActive, existing.id]
     );
     res.json({ coupon });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/coupons/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM coupons WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Coupon not found' });
+
+    const {
+      code,
+      discount_type,
+      discount_value,
+      min_order,
+      max_discount,
+      is_active,
+      is_public,
+      allowed_phone,
+      max_uses_per_user,
+      max_total_uses,
+      expires_at,
+      description
+    } = req.body || {};
+
+    const cleanPhone =
+      allowed_phone !== undefined
+        ? String(allowed_phone || '').replace(/\D/g, '').slice(-10) || null
+        : existing.allowed_phone;
+
+    const coupon = await queryOne(
+      `UPDATE coupons
+       SET code = $1, discount_type = $2, discount_value = $3,
+           min_order = $4, max_discount = $5, is_active = $6,
+           is_public = $7, allowed_phone = $8, max_uses_per_user = $9,
+           max_total_uses = $10, expires_at = $11, description = $12
+       WHERE id = $13
+       RETURNING *`,
+      [
+        code !== undefined ? code.trim().toUpperCase() : existing.code,
+        discount_type !== undefined
+          ? discount_type === 'flat'
+            ? 'flat'
+            : 'percent'
+          : existing.discount_type,
+        discount_value !== undefined ? Number(discount_value) : existing.discount_value,
+        min_order !== undefined ? Number(min_order) : existing.min_order,
+        max_discount !== undefined ? Number(max_discount) : existing.max_discount,
+        is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active,
+        is_public !== undefined ? (is_public ? 1 : 0) : existing.is_public ?? 1,
+        cleanPhone,
+        max_uses_per_user !== undefined
+          ? Number(max_uses_per_user || 0)
+          : existing.max_uses_per_user ?? 0,
+        max_total_uses !== undefined ? Number(max_total_uses || 0) : existing.max_total_uses ?? 0,
+        expires_at !== undefined ? expires_at?.trim() || null : existing.expires_at,
+        description !== undefined ? description?.trim() || null : existing.description,
+        existing.id
+      ]
+    );
+    res.json({ coupon });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Coupon code already exists' });
+    }
+    next(err);
+  }
+});
+
+router.get('/coupons/:id/usage', async (req, res, next) => {
+  try {
+    const coupon = await queryOne('SELECT * FROM coupons WHERE id = $1', [req.params.id]);
+    if (!coupon) return res.status(404).json({ error: 'Coupon not found' });
+
+    const bookings = await queryAll(
+      `SELECT id, booking_code, customer_name, customer_phone, subtotal, discount, total, status, booking_date, created_at
+       FROM bookings
+       WHERE UPPER(TRIM(COALESCE(coupon_code, ''))) = $1
+       ORDER BY id DESC`,
+      [coupon.code.toUpperCase()]
+    );
+    res.json({ coupon, bookings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/coupons/:id', async (req, res, next) => {
+  try {
+    await query('DELETE FROM coupons WHERE id = $1', [req.params.id]);
+    res.json({ deleted: true });
   } catch (err) {
     next(err);
   }
@@ -634,6 +759,58 @@ router.patch('/careers/applications/:id', async (req, res, next) => {
       [nextStatus, existing.id]
     );
     res.json({ application });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/careers/applications/:id/resume', async (req, res, next) => {
+  try {
+    const appRow = await queryOne('SELECT * FROM job_applications WHERE id = $1', [req.params.id]);
+    if (!appRow || !appRow.resume_url) {
+      return res.status(404).json({ error: 'Resume not found' });
+    }
+
+    if (!configureCloudinary()) {
+      return res.redirect(appRow.resume_url);
+    }
+
+    const match = appRow.resume_url.match(/\/(image|raw|video)\/upload\/(?:v\d+\/)?(.+)$/);
+    if (!match) {
+      return res.redirect(appRow.resume_url);
+    }
+
+    const resourceType = match[1];
+    const pathAfterUpload = match[2];
+    const extMatch = pathAfterUpload.match(/\.([a-zA-Z0-9]+)$/);
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'pdf';
+    const publicId =
+      resourceType === 'raw' ? pathAfterUpload : pathAfterUpload.replace(/\.[^.]+$/, '');
+
+    const signedUrl = cloudinary.utils.private_download_url(
+      publicId,
+      resourceType === 'raw' ? '' : ext,
+      {
+        resource_type: resourceType,
+        type: 'upload',
+        expires_at: Math.floor(Date.now() / 1000) + 300
+      }
+    );
+
+    const upstream = await fetch(signedUrl);
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: 'Failed to fetch resume from storage' });
+    }
+
+    const contentType =
+      upstream.headers.get('content-type') ||
+      (ext === 'pdf' ? 'application/pdf' : 'application/octet-stream');
+    const safeName = `${(appRow.applicant_name || 'resume').replace(/[^a-zA-Z0-9_-]/g, '_')}.${ext}`;
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    res.send(buffer);
   } catch (err) {
     next(err);
   }

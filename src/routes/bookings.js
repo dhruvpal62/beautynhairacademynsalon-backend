@@ -3,6 +3,7 @@ import { Router } from 'express';
 import Razorpay from 'razorpay';
 import { query, queryAll, queryOne } from '../db.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
+import { validateAndComputeCoupon } from './services.js';
 
 const router = Router();
 
@@ -19,7 +20,7 @@ function getRazorpayClient() {
   };
 }
 
-async function calculateBookingTotals(items, couponCode) {
+async function calculateBookingTotals(items, couponCode, customerPhone = '') {
   if (!Array.isArray(items) || items.length === 0) {
     throw Object.assign(new Error('Your cart is empty'), { status: 400 });
   }
@@ -49,18 +50,9 @@ async function calculateBookingTotals(items, couponCode) {
   let appliedCoupon = null;
 
   if (couponCode) {
-    const coupon = await queryOne(
-      'SELECT * FROM coupons WHERE UPPER(code) = $1 AND is_active = 1',
-      [couponCode.trim().toUpperCase()]
-    );
-    if (coupon && subtotal >= coupon.min_order) {
-      discount =
-        coupon.discount_type === 'percent'
-          ? Math.round((subtotal * coupon.discount_value) / 100)
-          : coupon.discount_value;
-      discount = Math.min(discount, coupon.max_discount, subtotal);
-      appliedCoupon = coupon.code;
-    }
+    const validated = await validateAndComputeCoupon(couponCode, subtotal, customerPhone);
+    discount = validated.discount;
+    appliedCoupon = validated.coupon.code;
   }
 
   const total = Math.max(0, subtotal - discount);
@@ -105,7 +97,8 @@ async function createBookingRecord(req, body, overrides = {}) {
 
   const { subtotal, discount, total, appliedCoupon, resolvedItems } = await calculateBookingTotals(
     items,
-    coupon_code
+    coupon_code,
+    customer_phone
   );
 
   const bookingCode = `BNH-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -175,8 +168,8 @@ router.post('/razorpay/order', optionalAuth, async (req, res, next) => {
       });
     }
 
-    const { items, coupon_code } = req.body || {};
-    const { total } = await calculateBookingTotals(items, coupon_code);
+    const { items, coupon_code, customer_phone } = req.body || {};
+    const { total } = await calculateBookingTotals(items, coupon_code, customer_phone);
 
     if (total <= 0) {
       return res.status(400).json({ error: 'Order total must be greater than ₹0' });
@@ -223,6 +216,24 @@ router.post('/razorpay/verify', optionalAuth, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid payment signature' });
     }
 
+    const duplicatePayment = await queryOne(
+      'SELECT id FROM bookings WHERE razorpay_payment_id = $1',
+      [razorpay_payment_id]
+    );
+    if (duplicatePayment) {
+      return res.status(409).json({ error: 'This payment has already been used for a booking' });
+    }
+
+    const { total: expectedTotal } = await calculateBookingTotals(
+      bookingPayload?.items,
+      bookingPayload?.coupon_code,
+      bookingPayload?.customer_phone
+    );
+    const rzpOrder = await rzp.client.orders.fetch(razorpay_order_id);
+    if (!rzpOrder || Number(rzpOrder.amount) !== Math.round(expectedTotal * 100)) {
+      return res.status(400).json({ error: 'Payment amount mismatch with booking total' });
+    }
+
     const booking = await createBookingRecord(req, bookingPayload, {
       payment_method: 'Online',
       payment_status: 'Paid',
@@ -250,7 +261,7 @@ router.get('/my', requireAuth, async (req, res, next) => {
   }
 });
 
-router.get('/track', async (req, res, next) => {
+router.get('/track', optionalAuth, async (req, res, next) => {
   try {
     const { code, phone } = req.query;
     if (!code && !phone) {
@@ -268,7 +279,21 @@ router.get('/track', async (req, res, next) => {
         [phone.trim()]
       );
     }
-    res.json({ bookings: await attachBookingItems(bookings) });
+    const enriched = await attachBookingItems(bookings);
+    const sanitized = enriched.map((b) => {
+      const isOwnerOrAdmin =
+        req.user?.role === 'admin' || (b.user_id && req.user?.id === b.user_id);
+      if (isOwnerOrAdmin) return b;
+      const digits = String(b.customer_phone || '').replace(/\D/g, '');
+      const maskedPhone = digits.length >= 4 ? `******${digits.slice(-4)}` : '******';
+      return {
+        ...b,
+        customer_email: null,
+        customer_phone: maskedPhone,
+        address: `${b.city} (Full address hidden for privacy)`
+      };
+    });
+    res.json({ bookings: sanitized });
   } catch (err) {
     next(err);
   }
@@ -279,8 +304,18 @@ router.patch('/:id/cancel', optionalAuth, async (req, res, next) => {
     const booking = await queryOne('SELECT * FROM bookings WHERE id = $1', [req.params.id]);
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
 
-    if (booking.user_id && req.user?.id !== booking.user_id && req.user?.role !== 'admin') {
-      return res.status(403).json({ error: 'Not authorized to cancel this booking' });
+    const isAdmin = req.user?.role === 'admin';
+    if (booking.user_id) {
+      if (req.user?.id !== booking.user_id && !isAdmin) {
+        return res.status(403).json({ error: 'Not authorized to cancel this booking' });
+      }
+    } else if (!isAdmin) {
+      const reqCode = String(req.body?.booking_code || '').trim().toUpperCase();
+      const reqPhone = String(req.body?.customer_phone || '').replace(/\D/g, '').slice(-10);
+      const bookPhone = String(booking.customer_phone || '').replace(/\D/g, '').slice(-10);
+      if (reqCode !== booking.booking_code.toUpperCase() && (!reqPhone || reqPhone !== bookPhone)) {
+        return res.status(403).json({ error: 'Booking verification required to cancel' });
+      }
     }
     if (booking.status === 'Completed') {
       return res.status(400).json({ error: 'Completed bookings cannot be cancelled' });

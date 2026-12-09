@@ -69,33 +69,121 @@ router.get('/services', async (req, res, next) => {
   }
 });
 
-router.post('/coupons/validate', async (req, res, next) => {
-  try {
-    const { code, subtotal } = req.body || {};
-    if (!code) return res.status(400).json({ error: 'Coupon code is required' });
+export function normalizePhone10(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
 
-    const coupon = await queryOne(
-      'SELECT * FROM coupons WHERE UPPER(code) = $1 AND is_active = 1',
-      [code.trim().toUpperCase()]
-    );
+export async function validateAndComputeCoupon(code, subtotal, customerPhone = '') {
+  if (!code?.trim()) {
+    throw Object.assign(new Error('Coupon code is required'), { status: 400 });
+  }
+  const cleanCode = code.trim().toUpperCase();
+  const coupon = await queryOne(
+    'SELECT * FROM coupons WHERE UPPER(code) = $1 AND is_active = 1',
+    [cleanCode]
+  );
+  if (!coupon) {
+    throw Object.assign(new Error('Invalid or expired coupon code'), { status: 404 });
+  }
 
-    if (!coupon) {
-      return res.status(404).json({ error: 'Invalid or expired coupon code' });
+  const todayRow = await queryOne("SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text AS today");
+  const today = todayRow?.today || new Date().toISOString().slice(0, 10);
+  if (coupon.expires_at && coupon.expires_at < today) {
+    throw Object.assign(new Error(`Coupon ${coupon.code} has expired`), { status: 400 });
+  }
+
+  const normUserPhone = normalizePhone10(customerPhone);
+  const normAllowedPhone = normalizePhone10(coupon.allowed_phone);
+  if (normAllowedPhone) {
+    if (!normUserPhone || normUserPhone !== normAllowedPhone) {
+      throw Object.assign(
+        new Error(`Coupon ${coupon.code} is valid only for a specific registered mobile number`),
+        { status: 403 }
+      );
     }
+  }
 
-    const orderSubtotal = Number(subtotal || 0);
-    if (orderSubtotal < coupon.min_order) {
-      return res.status(400).json({
-        error: `Minimum order of ₹${coupon.min_order} required for ${coupon.code}`
+  const maxTotal = Number(coupon.max_total_uses || 0);
+  if (maxTotal > 0) {
+    const totalRow = await queryOne(
+      `SELECT COUNT(*)::int AS cnt FROM bookings
+       WHERE UPPER(TRIM(COALESCE(coupon_code, ''))) = $1 AND status != 'Cancelled'`,
+      [coupon.code.toUpperCase()]
+    );
+    if (Number(totalRow?.cnt || 0) >= maxTotal) {
+      throw Object.assign(new Error(`Coupon ${coupon.code} has reached its maximum usage limit`), {
+        status: 400
       });
     }
+  }
 
-    let discount =
-      coupon.discount_type === 'percent'
-        ? Math.round((orderSubtotal * coupon.discount_value) / 100)
-        : coupon.discount_value;
+  const maxPerUser = Number(coupon.max_uses_per_user || 0);
+  if (maxPerUser > 0) {
+    if (!normUserPhone) {
+      throw Object.assign(
+        new Error(`Enter your 10-digit mobile number first to apply ${coupon.code}`),
+        { status: 400 }
+      );
+    }
+    const userRow = await queryOne(
+      `SELECT COUNT(*)::int AS cnt FROM bookings
+       WHERE UPPER(TRIM(COALESCE(coupon_code, ''))) = $1
+         AND status != 'Cancelled'
+         AND RIGHT(REGEXP_REPLACE(COALESCE(customer_phone, ''), '[^0-9]', '', 'g'), 10) = $2`,
+      [coupon.code.toUpperCase(), normUserPhone]
+    );
+    if (Number(userRow?.cnt || 0) >= maxPerUser) {
+      throw Object.assign(
+        new Error(
+          maxPerUser === 1
+            ? `Coupon ${coupon.code} is valid for 1-time use only and has already been used`
+            : `You have already used ${coupon.code} the maximum ${maxPerUser} times`
+        ),
+        { status: 400 }
+      );
+    }
+  }
 
-    discount = Math.min(discount, coupon.max_discount, orderSubtotal);
+  const orderSubtotal = Number(subtotal || 0);
+  if (orderSubtotal < coupon.min_order) {
+    throw Object.assign(
+      new Error(`Minimum order of ₹${coupon.min_order} required for ${coupon.code}`),
+      { status: 400 }
+    );
+  }
+
+  let discount =
+    coupon.discount_type === 'percent'
+      ? Math.round((orderSubtotal * coupon.discount_value) / 100)
+      : coupon.discount_value;
+
+  discount = Math.min(discount, coupon.max_discount, orderSubtotal);
+  return { coupon, discount };
+}
+
+router.get('/coupons/public', async (_req, res, next) => {
+  try {
+    const coupons = await queryAll(
+      `SELECT id, code, discount_type, discount_value, min_order, max_discount,
+              max_uses_per_user, expires_at, description
+       FROM coupons
+       WHERE is_active = 1
+         AND COALESCE(is_public, 1) = 1
+         AND COALESCE(NULLIF(TRIM(allowed_phone), ''), '') = ''
+         AND (expires_at IS NULL OR expires_at = '' OR expires_at >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text)
+       ORDER BY id DESC`
+    );
+    res.json({ coupons });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/coupons/validate', async (req, res, next) => {
+  try {
+    const { code, subtotal, phone } = req.body || {};
+    const { coupon, discount } = await validateAndComputeCoupon(code, subtotal, phone);
 
     res.json({
       coupon: {
@@ -106,6 +194,7 @@ router.post('/coupons/validate', async (req, res, next) => {
       discount
     });
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 });

@@ -336,6 +336,12 @@ export async function initDatabase() {
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;
     ALTER TABLE services ADD COLUMN IF NOT EXISTS video_url TEXT;
     ALTER TABLE services ADD COLUMN IF NOT EXISTS subcategory_id INTEGER REFERENCES subcategories(id) ON DELETE SET NULL;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS is_public INTEGER DEFAULT 1;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allowed_phone TEXT;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_uses_per_user INTEGER DEFAULT 0;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_total_uses INTEGER DEFAULT 0;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS expires_at TEXT;
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS description TEXT;
   `);
 
   await seedInitialData();
