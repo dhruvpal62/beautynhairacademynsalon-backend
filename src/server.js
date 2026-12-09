@@ -30,7 +30,8 @@ const defaultAllowedOrigins = [
   'https://beautynhairacademynsalon.netlify.app',
   'https://beautynhairacademynsalon-admin.netlify.app',
   'https://www.bnhbeautyservice.com',
-  'https://bnhbeautyservice.com'
+  'https://bnhbeautyservice.com',
+  'https://admin.bnhbeautyservice.com'
 ];
 
 const LOCAL_OR_LAN_ORIGIN_RE =
