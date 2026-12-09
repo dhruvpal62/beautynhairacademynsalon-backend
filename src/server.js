@@ -21,12 +21,16 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 const configuredOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+  ? process.env.CORS_ORIGIN.split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
   : [];
 
 const defaultAllowedOrigins = [
   'https://beautynhairacademynsalon.netlify.app',
-  'https://beautynhairacademynsalon-admin.netlify.app'
+  'https://beautynhairacademynsalon-admin.netlify.app',
+  'https://www.bnhbeautyservice.com',
+  'https://bnhbeautyservice.com'
 ];
 
 const LOCAL_OR_LAN_ORIGIN_RE =
