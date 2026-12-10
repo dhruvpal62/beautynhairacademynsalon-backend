@@ -444,46 +444,6 @@ async function seedInitialData() {
   if (subCount === 0 || svcCount < ALL_SERVICES.length) {
     await syncOfficialRateCard();
   }
-
-  const bookingCount = Number((await queryOne('SELECT COUNT(*)::int AS count FROM bookings')).count);
-  if (bookingCount === 0) {
-    const customer = await queryOne("SELECT id FROM users WHERE email = 'ananya@example.com'");
-    const svc1 = await queryOne('SELECT id, name, price FROM services LIMIT 1');
-    if (customer && svc1) {
-      const inserted = await queryOne(
-        `INSERT INTO bookings (
-          booking_code, user_id, customer_name, customer_phone, customer_email,
-          city, address, service_mode, booking_date, time_slot,
-          subtotal, discount, total, coupon_code, payment_method, payment_status, status, beautician_id
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-        RETURNING id`,
-        [
-          'BNH-1001',
-          customer.id,
-          'Ananya Sharma',
-          '9811223344',
-          'ananya@example.com',
-          'Delhi NCR',
-          'Pocket 1, Mayur Vihar Phase 1, New Delhi',
-          'home',
-          '2026-12-10',
-          '11:00 AM',
-          svc1.price,
-          200,
-          Math.max(0, svc1.price - 200),
-          'WELCOME20',
-          'COD',
-          'Pending',
-          'Confirmed',
-          1
-        ]
-      );
-      await query(
-        'INSERT INTO booking_items (booking_id, service_id, service_name, price, quantity) VALUES ($1, $2, $3, $4, $5)',
-        [inserted.id, svc1.id, svc1.name, svc1.price, 1]
-      );
-    }
-  }
 }
 
 export async function syncOfficialRateCard() {
