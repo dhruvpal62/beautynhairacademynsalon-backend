@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
-import { query, queryAll, queryOne, syncOfficialRateCard } from '../db.js';
+import { query, queryAll, queryOne, syncOfficialRateCard, getPricingSettings } from '../db.js';
 import { requireAdmin } from '../middleware/auth.js';
 
 const router = Router();
@@ -1317,6 +1317,47 @@ router.delete('/reviews/:id', async (req, res, next) => {
       );
     }
     res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ================= ORDER PRICING & FEES SETTINGS =================
+router.get('/settings/pricing', async (_req, res, next) => {
+  try {
+    const pricing = await getPricingSettings();
+    res.json(pricing);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/settings/pricing', async (req, res, next) => {
+  try {
+    const hygieneFee = Number(req.body?.hygiene_kit_fee);
+    const taxFee = Number(req.body?.platform_tax_fee);
+
+    if (!Number.isFinite(hygieneFee) || hygieneFee < 0 || !Number.isFinite(taxFee) || taxFee < 0) {
+      return res.status(400).json({ error: 'Fees must be valid numbers (0 or greater)' });
+    }
+
+    const cleanHygiene = Math.round(hygieneFee);
+    const cleanTax = Math.round(taxFee);
+
+    await query(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('hygiene_kit_fee', $1, CURRENT_TIMESTAMP)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`,
+      [String(cleanHygiene)]
+    );
+    await query(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('platform_tax_fee', $1, CURRENT_TIMESTAMP)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`,
+      [String(cleanTax)]
+    );
+
+    res.json({ hygiene_kit_fee: cleanHygiene, platform_tax_fee: cleanTax });
   } catch (err) {
     next(err);
   }

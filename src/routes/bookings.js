@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import Razorpay from 'razorpay';
-import { query, queryAll, queryOne } from '../db.js';
+import { query, queryAll, queryOne, getPricingSettings } from '../db.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 import { validateAndComputeCoupon } from './services.js';
 
@@ -65,8 +65,17 @@ async function calculateBookingTotals(items, couponCode, customerPhone = '') {
     appliedCoupon = validated.coupon.code;
   }
 
-  const total = Math.max(0, subtotal - discount);
-  return { subtotal, discount, total, appliedCoupon, resolvedItems };
+  const { hygiene_kit_fee, platform_tax_fee } = await getPricingSettings();
+  const total = Math.max(0, subtotal - discount) + hygiene_kit_fee + platform_tax_fee;
+  return {
+    subtotal,
+    discount,
+    hygiene_kit_fee,
+    platform_tax_fee,
+    total,
+    appliedCoupon,
+    resolvedItems
+  };
 }
 
 async function attachBookingItems(bookings) {
@@ -105,11 +114,15 @@ async function createBookingRecord(req, body, overrides = {}) {
     });
   }
 
-  const { subtotal, discount, total, appliedCoupon, resolvedItems } = await calculateBookingTotals(
-    items,
-    coupon_code,
-    customer_phone
-  );
+  const {
+    subtotal,
+    discount,
+    hygiene_kit_fee,
+    platform_tax_fee,
+    total,
+    appliedCoupon,
+    resolvedItems
+  } = await calculateBookingTotals(items, coupon_code, customer_phone);
 
   let bookingCode = `BNH-${100000 + crypto.randomInt(900000)}`;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -127,9 +140,10 @@ async function createBookingRecord(req, body, overrides = {}) {
     `INSERT INTO bookings (
       booking_code, user_id, customer_name, customer_phone, customer_email,
       city, address, service_mode, booking_date, time_slot,
-      subtotal, discount, total, coupon_code, payment_method, payment_status, status,
+      subtotal, discount, hygiene_kit_fee, platform_tax_fee, total, coupon_code,
+      payment_method, payment_status, status,
       razorpay_order_id, razorpay_payment_id, notes
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
     RETURNING *`,
     [
       bookingCode,
@@ -144,6 +158,8 @@ async function createBookingRecord(req, body, overrides = {}) {
       time_slot,
       subtotal,
       discount,
+      hygiene_kit_fee,
+      platform_tax_fee,
       total,
       appliedCoupon,
       paymentMethod,
@@ -186,7 +202,8 @@ router.post('/razorpay/order', optionalAuth, async (req, res, next) => {
     }
 
     const { items, coupon_code, customer_phone } = req.body || {};
-    const { total } = await calculateBookingTotals(items, coupon_code, customer_phone);
+    const { subtotal, discount, hygiene_kit_fee, platform_tax_fee, total } =
+      await calculateBookingTotals(items, coupon_code, customer_phone);
 
     if (total <= 0) {
       return res.status(400).json({ error: 'Order total must be greater than ₹0' });
@@ -195,14 +212,21 @@ router.post('/razorpay/order', optionalAuth, async (req, res, next) => {
     const order = await rzp.client.orders.create({
       amount: Math.round(total * 100),
       currency: 'INR',
-      receipt: `BNH-${Date.now()}`
+      receipt: `BNH-${Date.now()}`,
+      notes: {
+        item_cost: String(subtotal),
+        discount: String(discount),
+        hygiene_kit_fee: String(hygiene_kit_fee),
+        platform_tax_fee: String(platform_tax_fee)
+      }
     });
 
     res.json({
       orderId: order.id,
       amount: order.amount,
       currency: order.currency,
-      keyId: rzp.keyId
+      keyId: rzp.keyId,
+      breakdown: { subtotal, discount, hygiene_kit_fee, platform_tax_fee, total }
     });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });

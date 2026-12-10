@@ -332,8 +332,16 @@ export async function initDatabase() {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_order_id TEXT;
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;
+    ALTER TABLE bookings ADD COLUMN IF NOT EXISTS hygiene_kit_fee INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE bookings ADD COLUMN IF NOT EXISTS platform_tax_fee INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE services ADD COLUMN IF NOT EXISTS video_url TEXT;
     ALTER TABLE services ADD COLUMN IF NOT EXISTS subcategory_id INTEGER REFERENCES subcategories(id) ON DELETE SET NULL;
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS is_public INTEGER DEFAULT 1;
@@ -357,9 +365,27 @@ export async function initDatabase() {
     ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS photo TEXT;
     ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS notes TEXT;
     ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+    INSERT INTO app_settings (key, value) VALUES
+      ('hygiene_kit_fee', '69'),
+      ('platform_tax_fee', '125')
+    ON CONFLICT (key) DO NOTHING;
   `);
 
   await seedInitialData();
+}
+
+export async function getPricingSettings() {
+  const rows = await queryAll(
+    "SELECT key, value FROM app_settings WHERE key IN ('hygiene_kit_fee', 'platform_tax_fee')"
+  );
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  const hygieneRaw = Number(map.get('hygiene_kit_fee'));
+  const taxRaw = Number(map.get('platform_tax_fee'));
+  return {
+    hygiene_kit_fee: Number.isFinite(hygieneRaw) && hygieneRaw >= 0 ? Math.round(hygieneRaw) : 69,
+    platform_tax_fee: Number.isFinite(taxRaw) && taxRaw >= 0 ? Math.round(taxRaw) : 125
+  };
 }
 
 async function seedInitialData() {

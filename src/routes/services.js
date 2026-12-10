@@ -1,8 +1,17 @@
 import { Router } from 'express';
-import { query, queryAll, queryOne } from '../db.js';
+import { query, queryAll, queryOne, getPricingSettings } from '../db.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 
 const router = Router();
+
+router.get('/settings/pricing', async (_req, res, next) => {
+  try {
+    const pricing = await getPricingSettings();
+    res.json(pricing);
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get('/categories', async (_req, res, next) => {
   try {
