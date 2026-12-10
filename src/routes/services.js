@@ -6,9 +6,15 @@ const router = Router();
 
 router.get('/categories', async (_req, res, next) => {
   try {
-    const categories = await queryAll('SELECT * FROM categories ORDER BY sort_order ASC, id ASC');
+    const categories = await queryAll(
+      'SELECT * FROM categories WHERE COALESCE(is_active, 1) = 1 ORDER BY sort_order ASC, id ASC'
+    );
     const subcategories = await queryAll(
-      'SELECT * FROM subcategories ORDER BY sort_order ASC, id ASC'
+      `SELECT sub.*
+       FROM subcategories sub
+       JOIN categories c ON c.id = sub.category_id
+       WHERE COALESCE(c.is_active, 1) = 1 AND COALESCE(sub.is_active, 1) = 1
+       ORDER BY sub.sort_order ASC, sub.id ASC`
     );
     const enriched = categories.map((cat) => ({
       ...cat,
@@ -32,6 +38,8 @@ router.get('/services', async (req, res, next) => {
       JOIN categories c ON s.category_id = c.id
       LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
       WHERE s.is_active = 1
+        AND COALESCE(c.is_active, 1) = 1
+        AND (sub.id IS NULL OR COALESCE(sub.is_active, 1) = 1)
     `;
     const params = [];
 
@@ -214,6 +222,9 @@ router.get('/reviews/public', async (_req, res, next) => {
        LEFT JOIN categories c ON c.id = s.category_id
        LEFT JOIN subcategories sc ON sc.id = s.subcategory_id
        WHERE r.rating >= 4
+         AND s.is_active = 1
+         AND COALESCE(c.is_active, 1) = 1
+         AND (sc.id IS NULL OR COALESCE(sc.is_active, 1) = 1)
        ORDER BY r.is_featured DESC, r.rating DESC, r.id DESC
        LIMIT 12`
     );

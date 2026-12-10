@@ -344,6 +344,19 @@ export async function initDatabase() {
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS description TEXT;
     ALTER TABLE reviews ADD COLUMN IF NOT EXISTS is_featured INTEGER DEFAULT 0;
     ALTER TABLE reviews ADD COLUMN IF NOT EXISTS is_verified INTEGER DEFAULT 1;
+    ALTER TABLE categories ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE subcategories ADD COLUMN IF NOT EXISTS image TEXT;
+    ALTER TABLE subcategories ADD COLUMN IF NOT EXISTS description TEXT;
+    ALTER TABLE subcategories ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS email TEXT;
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS experience TEXT DEFAULT '1-3 Years';
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS service_mode TEXT DEFAULT 'both';
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS categories_json TEXT DEFAULT '[]';
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS address TEXT;
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS id_proof TEXT;
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS photo TEXT;
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS notes TEXT;
+    ALTER TABLE beauticians ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
   `);
 
   await seedInitialData();

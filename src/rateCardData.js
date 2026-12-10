@@ -89,10 +89,11 @@ export const SUBCATEGORIES = [
   ['laser', 'Arms, Legs & Bikini Laser', 'arms-legs-bikini-laser', 3],
   ['laser', 'Laser Skin & Pigmentation', 'laser-skin-pigmentation', 4],
 
-  // Body Polishing (3 subcategories)
-  ['body-polishing', 'Korean Body Polishing', 'korean-body-polishing', 1],
-  ['body-polishing', 'Bridal & Ubtan Polishing', 'bridal-ubtan-polishing', 2],
-  ['body-polishing', 'Body Scrub & Exfoliation', 'body-scrub-exfoliation', 3],
+  // Body Polishing & Body Facial (4 subcategories)
+  ['body-polishing', 'Body Facial', 'body-facial', 1],
+  ['body-polishing', 'Korean Body Polishing', 'korean-body-polishing', 2],
+  ['body-polishing', 'Bridal & Ubtan Polishing', 'bridal-ubtan-polishing', 3],
+  ['body-polishing', 'Body Scrub & Exfoliation', 'body-scrub-exfoliation', 4],
 
   // Body Toning (3 subcategories)
   ['body-toning', 'Inch-Loss & Slimming', 'inch-loss-slimming', 1],
@@ -176,6 +177,8 @@ export const ALL_SERVICES = [
 
   // ================= SALON -> HYDRAGLO FACIAL & BODY POLISHING =================
   ['salon', 'salon-hydraglo', 'Express Salon HydraGlo Cleanup', 'Quick 6-step vacuum pore cleansing & hydra serum infusion at home', 45, 1999, 1199, '40% OFF', 0],
+  ['salon', 'salon-hydraglo', 'Express 6-Step Lunchtime HydraFacial', 'Fast vortex cleansing, gentle glycolic peel, suction & hyaluronic hydration', 40, 1899, 1099, 'Popular • 42% OFF', 0],
+  ['salon', 'salon-hydraglo', 'HydraFacial + O3+ D-Tan Glow Combo', 'Deep vacuum HydraFacial combined with O3+ brightening D-Tan pack', 75, 3199, 1799, 'Combo • 44% OFF', 1],
   ['salon', 'salon-body-polishing', 'Salon Express Arms & Back Polishing', 'Tan removal scrub, soothing serum & brightening pack for party wear', 45, 1499, 799, '47% OFF', 0],
 
   // ================= SALON -> CLEAN-UP (20) =================
@@ -206,6 +209,18 @@ export const ALL_SERVICES = [
   ['salon', 'bleach-dtan-scrub', 'Detan Mask Treatment', 'Sun stole your glow? We bring it back | Restores lost glow, Works on all skin types | Removes stubborn sun tan', 25, 349, 239, 'Top Selling • 32% OFF', 0],
   ['salon', 'bleach-dtan-scrub', 'Bleach - Face & Neck', 'Gentle bleach formulation for facial and neck hair lightening', 15, 349, 209, '40% OFF', 0],
   ['salon', 'bleach-dtan-scrub', 'De-Tan - Face & Neck (D-Tan)', 'Deep tan removal for sun-exposed face and neck zones', 15, 349, 209, '40% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'O3+ D-Tan Pack (Face & Neck)', 'Authentic O3+ professional D-Tan pack to remove deep sun tan & brighten instantly', 20, 599, 349, 'Bestseller • 42% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Raaga Professional D-Tan (Face & Neck)', 'Kojic & milk-enriched Raaga D-Tan cream for gentle tan removal and glow', 20, 499, 299, '40% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Full Arms + Underarms D-Tan', 'Complete arms & underarms tan removal pack with soothing post-care lotion', 30, 749, 449, '40% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Full Legs D-Tan Pack', 'Deep tan removal treatment for sun-tanned legs and feet', 35, 899, 549, '39% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Back & Blouse-Line D-Tan', 'Even-tone tan removal pack for upper & full back area', 25, 649, 399, '39% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Full Body O3+ / Raaga D-Tan Treatment', 'Head-to-toe professional D-Tan ritual for uniform brightness and smooth skin', 60, 2199, 1299, 'Top Selling • 41% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'OxyLife / Fem Gold Bleach (Face & Neck)', 'Gentle oxygen-infused gold bleach for instant radiant glow & facial hair lightening', 20, 399, 249, '38% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'O3+ Meladerm Protein Bleach (Face & Neck)', 'Ammonia-free soothing protein bleach safe for sensitive skin', 25, 649, 399, 'Bestseller • 39% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Full Arms + Underarms Bleach', 'Gentle creme bleach for bright, even-toned arms and underarms', 25, 649, 399, '39% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Full Back Bleach', 'Even brightening bleach treatment for full back & shoulders', 25, 599, 349, '42% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Full Legs Bleach', 'Gentle hydrating creme bleach for smooth, bright legs', 30, 799, 499, '38% OFF', 0],
+  ['salon', 'bleach-dtan-scrub', 'Full Body Bleach (OxyLife / Herbal)', 'Complete full-body gentle creme bleach with soothing post-bleach lotion', 55, 1899, 1099, '42% OFF', 0],
   ['salon', 'bleach-dtan-scrub', 'Marine Algae Peel-Off Gel Mask (D-Tan)', 'Rich ocean minerals for soothing cooling hydration and tight pores', 25, 499, 299, '40% OFF', 0],
   ['salon', 'bleach-dtan-scrub', 'Charcoal Algae Peel-Off Mousse Face Mask (D-Tan)', 'Activated carbon mousse absorbing excess sebum and blackheads', 25, 499, 299, '40% OFF', 0],
   ['salon', 'bleach-dtan-scrub', '3 in 1 LED Light Therapy Face Mask (D-Tan)', 'Phototherapy with Red, Blue & Orange LED lights for collagen & acne | Add On', 10, 299, 99, '67% OFF', 0],
@@ -262,10 +277,15 @@ export const ALL_SERVICES = [
   ['spa', 'head-foot-express-spa', 'Neck, Back & Head Express De-Stress', '30-minute seated or massage-bed upper body tension release at home', 30, 899, 499, '44% OFF', 0],
   ['spa', 'head-foot-express-spa', 'Post-Natal Gentle Recovery Massage', 'Nurturing warm almond oil massage designed for new mothers', 60, 2499, 1399, '44% OFF', 0],
 
-  // ================= 3. HYDRAGLO FACIAL (8) =================
+  // ================= 3. HYDRAGLO FACIAL (13) =================
   ['hydraglo-facial', 'korean-hydraglo-machine', 'Korean HydraGlo 14-Step Glass Skin Facial', 'Vacuum hydro-peel suction, vortex hyaluronic infusion, cryo-hammer & LED mask', 90, 4299, 2499, 'Bestseller • 42% OFF', 0],
+  ['hydraglo-facial', 'korean-hydraglo-machine', '7-Step Signature HydraFacial', 'Deep hydro-dermabrasion, painless pore suction, antioxidant serum & cold hammer', 60, 2799, 1499, 'Bestseller • 46% OFF', 0],
+  ['hydraglo-facial', 'korean-hydraglo-machine', '10-Step O3+ Power Glow HydraFacial', 'O3+ clinical actives paired with hydro-vortex extraction & LED phototherapy', 75, 3499, 1999, 'Top Selling • 43% OFF', 0],
+  ['hydraglo-facial', 'korean-hydraglo-machine', 'Bridal Diamond Radiance HydraFacial', 'Luxury multi-stage diamond hydro-peel, oxygen infusion & 24K glow mask', 95, 4999, 2899, 'Bridal • 42% OFF', 0],
   ['hydraglo-facial', 'korean-hydraglo-machine', 'Insta Collagen Boost HydraGlo Facial', '15-step peptide + micro-current firming & oxygen jet infusion', 90, 5299, 2041, '61% OFF', 0],
   ['hydraglo-facial', 'korean-hydraglo-machine', '24K Gold & Oxygen HydraGlo Ritual', 'Ultrasonic gold foil absorption with pure oxygen mist for bridal radiance', 90, 4999, 2699, 'Bridal • 46% OFF', 0],
+  ['hydraglo-facial', 'derma-clinical-facials', 'Acne & Blackhead Detox HydraFacial', 'Targeted BHA vortex cleansing, gentle extraction & calming blue LED mask', 65, 2999, 1699, '43% OFF', 0],
+  ['hydraglo-facial', 'derma-clinical-facials', 'Vitamin-C & Niacinamide Brightening HydraFacial', 'Antioxidant Vit-C + Niacinamide serum infusion to fade pigmentation & dullness', 70, 3199, 1799, '44% OFF', 0],
   ['hydraglo-facial', 'derma-clinical-facials', 'Derma Oil Control & Acne Clear Facial', 'Salicylic + Glycolic acid hydro-extraction to unclog pores and stop breakouts', 90, 2999, 1099, '63% OFF', 0],
   ['hydraglo-facial', 'derma-clinical-facials', 'Derma Hydration Boost Ceramide Facial', 'Ceramides + Hyaluronic ampoule infusion for dry, flaky, dehydrated skin', 90, 4199, 1999, '52% OFF', 0],
   ['hydraglo-facial', 'derma-clinical-facials', 'Derma Glutathione Glow Routine Facial', 'Medical-grade Glutathione & Kojic Acid brightening for dark spots & tan', 90, 2999, 1099, '63% OFF', 0],
@@ -284,7 +304,13 @@ export const ALL_SERVICES = [
   ['laser', 'full-body-laser', 'Full Body Laser (6-Session Annual Pack)', 'Complete 6-session permanent hair reduction package with touch-up warranty', 120, 69999, 32999, 'Best Value • 53% OFF', 1],
   ['laser', 'laser-skin-pigmentation', 'Q-Switch Carbon Laser Peel (Hollywood Glow)', 'Activated carbon laser facial for open pores, acne marks & instant tan removal', 45, 4999, 2499, 'Trending • 50% OFF', 0],
 
-  // ================= 5. BODY POLISHING (6) =================
+  // ================= 5. BODY POLISHING & BODY FACIAL (12) =================
+  ['body-polishing', 'body-facial', 'Full Body Whitening & Glow Facial', 'Complete head-to-toe cleansing, exfoliation, brightening massage cream & radiance pack', 90, 3999, 2199, 'Bestseller • 45% OFF', 1],
+  ['body-polishing', 'body-facial', 'Full Body O3+ Brightening & D-Tan Facial', 'Original O3+ whitening peel, serum massage & full-body tan removal mask', 95, 4499, 2499, 'Signature • 44% OFF', 1],
+  ['body-polishing', 'body-facial', 'Full Body Korean Glass-Skin Facial', 'Multi-step Korean hydrating body facial with hyaluronic glaze & soothing mist', 90, 4199, 2299, 'Top Selling • 45% OFF', 1],
+  ['body-polishing', 'body-facial', 'Bridal Full Body Diamond & Saffron Facial', 'Pre-bridal diamond dust + saffron glow body facial for luminous wedding skin', 105, 4999, 2799, 'Bridal • 44% OFF', 1],
+  ['body-polishing', 'body-facial', 'Back, Neck & Arms Glow Body Facial', 'Targeted brightening body facial for exposed arms, shoulders & back', 50, 1999, 1199, '40% OFF', 0],
+  ['body-polishing', 'body-facial', 'Full Body Chocolate & Coffee Glow Facial', 'Antioxidant cocoa & coffee cream body facial for velvety soft, detanned skin', 80, 3199, 1799, '44% OFF', 0],
   ['body-polishing', 'korean-body-polishing', 'Korean Full Body Polishing Ritual', 'Complete 7-Step Luxury Ritual: Silk Serum + Gua Sha + Radiant Mask + Whip Butter + Mist', 90, 4999, 1899, 'Bestseller • 62% OFF', 1],
   ['body-polishing', 'korean-body-polishing', 'Korean Pearl & Milk Body Polishing', 'Niacinamide & pearl-extract body glaze for luminous party-ready skin', 75, 3999, 1699, '58% OFF', 0],
   ['body-polishing', 'bridal-ubtan-polishing', 'Royal Bridal Saffron & Ubtan Polishing', 'Traditional turmeric, sandalwood, rosewater & almond oil full-body bridal glow', 90, 4499, 1999, 'Bridal • 56% OFF', 1],

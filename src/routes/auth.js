@@ -213,41 +213,19 @@ router.post('/verify-otp', async (req, res, next) => {
   }
 });
 
-router.post('/register', async (req, res, next) => {
-  try {
-    const { name, email, phone, password } = req.body || {};
-    if (!name?.trim() || !email?.trim() || !password) {
-      return res.status(400).json({ error: 'Name, email, and password are required' });
-    }
-
-    const normalizedEmail = email.toLowerCase().trim();
-    if (!EMAIL_RE.test(normalizedEmail)) {
-      return res.status(400).json({ error: 'Please enter a valid email address' });
-    }
-
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
-    }
-
-    const existing = await queryOne('SELECT id FROM users WHERE email = $1', [normalizedEmail]);
-    if (existing) {
-      return res.status(409).json({ error: 'An account with this email already exists' });
-    }
-
-    const hash = bcrypt.hashSync(password, 10);
-    const user = await queryOne(
-      'INSERT INTO users (name, email, phone, password_hash, role) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, email, phone, role',
-      [name.trim(), normalizedEmail, phone?.trim() || '', hash, 'customer']
-    );
-
-    res.status(201).json({ token: signToken(user), user });
-  } catch (err) {
-    next(err);
-  }
+router.post('/register', async (_req, res) => {
+  return res.status(403).json({
+    error: 'Email registration is disabled. Please sign in using your mobile number & OTP.'
+  });
 });
 
 router.post('/login', async (req, res, next) => {
   try {
+    if (isRateLimited(`login:${req.ip}`, 10, 10 * 60 * 1000)) {
+      return res
+        .status(429)
+        .json({ error: 'Too many login attempts. Please wait a few minutes and try again.' });
+    }
     const { email, password } = req.body || {};
     if (!email?.trim() || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
@@ -258,6 +236,11 @@ router.post('/login', async (req, res, next) => {
     ]);
     if (!user || !bcrypt.compareSync(password, user.password_hash)) {
       return res.status(401).json({ error: 'Invalid email or password' });
+    }
+    if (user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Please sign in with your mobile number & OTP.' });
     }
 
     const safeUser = {
@@ -313,9 +296,27 @@ router.put('/profile', requireAuth, async (req, res, next) => {
       nextEmail = normalized;
     }
 
+    let nextPhone = current.phone || '';
+    if (phone !== undefined && phone.trim() && normalizePhone(phone) !== normalizePhone(current.phone)) {
+      const normalizedPhone = normalizePhone(phone);
+      if (normalizedPhone.length !== 10) {
+        return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number' });
+      }
+      const phoneConflict = await queryOne('SELECT id FROM users WHERE phone = $1 AND id != $2', [
+        normalizedPhone,
+        req.user.id
+      ]);
+      if (phoneConflict) {
+        return res
+          .status(409)
+          .json({ error: 'This mobile number is already linked to another account' });
+      }
+      nextPhone = normalizedPhone;
+    }
+
     const user = await queryOne(
       'UPDATE users SET name = $1, phone = $2, email = $3 WHERE id = $4 RETURNING id, name, email, phone, role, created_at',
-      [name.trim(), phone?.trim() || current.phone || '', nextEmail, req.user.id]
+      [name.trim(), nextPhone, nextEmail, req.user.id]
     );
 
     res.json({ token: signToken(user), user });

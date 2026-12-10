@@ -241,12 +241,237 @@ router.patch('/bookings/:id', async (req, res, next) => {
   }
 });
 
+function toSlug(raw, fallback = 'item') {
+  const clean = String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+  return clean || `${fallback}-${Date.now().toString().slice(-4)}`;
+}
+
+// ================= CATEGORIES & SUBCATEGORIES CRUD =================
+router.get('/categories', async (_req, res, next) => {
+  try {
+    const categories = await queryAll(
+      `SELECT c.*,
+              (SELECT COUNT(*)::int FROM services s WHERE s.category_id = c.id) AS services_count,
+              (SELECT COUNT(*)::int FROM services s WHERE s.category_id = c.id AND s.is_active = 1) AS active_services_count
+       FROM categories c
+       ORDER BY c.sort_order ASC, c.id ASC`
+    );
+    const subcategories = await queryAll(
+      `SELECT sub.*,
+              (SELECT COUNT(*)::int FROM services s WHERE s.subcategory_id = sub.id) AS services_count,
+              (SELECT COUNT(*)::int FROM services s WHERE s.subcategory_id = sub.id AND s.is_active = 1) AS active_services_count
+       FROM subcategories sub
+       ORDER BY sub.sort_order ASC, sub.id ASC`
+    );
+    const enriched = categories.map((cat) => ({
+      ...cat,
+      is_active: cat.is_active ?? 1,
+      subcategories: subcategories
+        .filter((sub) => sub.category_id === cat.id)
+        .map((sub) => ({ ...sub, is_active: sub.is_active ?? 1 }))
+    }));
+    res.json({ categories: enriched, subcategories });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/categories', async (req, res, next) => {
+  try {
+    const { name, slug, image, description, sort_order, is_active } = req.body || {};
+    if (!name?.trim()) {
+      return res.status(400).json({ error: 'Category name is required' });
+    }
+
+    let finalSlug = toSlug(slug || name, 'cat');
+    const existingSlug = await queryOne('SELECT id FROM categories WHERE slug = $1', [finalSlug]);
+    if (existingSlug) {
+      finalSlug = `${finalSlug}-${Date.now().toString().slice(-4)}`;
+    }
+
+    const cat = await queryOne(
+      `INSERT INTO categories (name, slug, icon, image, description, sort_order, is_active)
+       VALUES ($1, $2, 'Sparkles', $3, $4, $5, $6)
+       RETURNING *`,
+      [
+        name.trim(),
+        finalSlug,
+        image?.trim() ||
+          'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=600&q=80',
+        description?.trim() || '',
+        Number(sort_order || 0),
+        is_active === false || is_active === 0 ? 0 : 1
+      ]
+    );
+    res.status(201).json({ category: { ...cat, subcategories: [], services_count: 0 } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/categories/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM categories WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Category not found' });
+
+    const { name, image, description, sort_order, is_active } = req.body || {};
+    const updated = await queryOne(
+      `UPDATE categories
+       SET name = $1, image = $2, description = $3, sort_order = $4, is_active = $5
+       WHERE id = $6
+       RETURNING *`,
+      [
+        name?.trim() || existing.name,
+        image !== undefined ? image.trim() : existing.image,
+        description !== undefined ? description.trim() : existing.description,
+        sort_order !== undefined ? Number(sort_order) : existing.sort_order,
+        is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active ?? 1,
+        existing.id
+      ]
+    );
+    res.json({ category: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/categories/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM categories WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Category not found' });
+
+    const nextActive =
+      req.body?.is_active !== undefined
+        ? req.body.is_active
+          ? 1
+          : 0
+        : existing.is_active
+        ? 0
+        : 1;
+    const updated = await queryOne(
+      'UPDATE categories SET is_active = $1 WHERE id = $2 RETURNING *',
+      [nextActive, existing.id]
+    );
+    res.json({ category: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/categories/:id', async (req, res, next) => {
+  try {
+    const result = await query('DELETE FROM categories WHERE id = $1', [req.params.id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Category not found' });
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/subcategories', async (req, res, next) => {
+  try {
+    const { category_id, name, slug, image, description, sort_order, is_active } = req.body || {};
+    if (!category_id || !name?.trim()) {
+      return res.status(400).json({ error: 'Parent category and subcategory name are required' });
+    }
+
+    let finalSlug = toSlug(slug || name, 'sub');
+    const existingSlug = await queryOne('SELECT id FROM subcategories WHERE slug = $1', [finalSlug]);
+    if (existingSlug) {
+      finalSlug = `${finalSlug}-${Date.now().toString().slice(-4)}`;
+    }
+
+    const sub = await queryOne(
+      `INSERT INTO subcategories (category_id, name, slug, image, description, sort_order, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING *`,
+      [
+        Number(category_id),
+        name.trim(),
+        finalSlug,
+        image?.trim() || '',
+        description?.trim() || '',
+        Number(sort_order || 0),
+        is_active === false || is_active === 0 ? 0 : 1
+      ]
+    );
+    res.status(201).json({ subcategory: { ...sub, services_count: 0 } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/subcategories/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM subcategories WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Subcategory not found' });
+
+    const { category_id, name, image, description, sort_order, is_active } = req.body || {};
+    const updated = await queryOne(
+      `UPDATE subcategories
+       SET category_id = $1, name = $2, image = $3, description = $4, sort_order = $5, is_active = $6
+       WHERE id = $7
+       RETURNING *`,
+      [
+        category_id ? Number(category_id) : existing.category_id,
+        name?.trim() || existing.name,
+        image !== undefined ? image.trim() : existing.image,
+        description !== undefined ? description.trim() : existing.description,
+        sort_order !== undefined ? Number(sort_order) : existing.sort_order,
+        is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active ?? 1,
+        existing.id
+      ]
+    );
+    res.json({ subcategory: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/subcategories/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM subcategories WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Subcategory not found' });
+
+    const nextActive =
+      req.body?.is_active !== undefined
+        ? req.body.is_active
+          ? 1
+          : 0
+        : existing.is_active
+        ? 0
+        : 1;
+    const updated = await queryOne(
+      'UPDATE subcategories SET is_active = $1 WHERE id = $2 RETURNING *',
+      [nextActive, existing.id]
+    );
+    res.json({ subcategory: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/subcategories/:id', async (req, res, next) => {
+  try {
+    const result = await query('DELETE FROM subcategories WHERE id = $1', [req.params.id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Subcategory not found' });
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Services CRUD
 router.get('/services', async (_req, res, next) => {
   try {
     const services = await queryAll(
       `SELECT s.*, c.name AS category_name, c.slug AS category_slug,
-              sub.name AS subcategory_name, sub.slug AS subcategory_slug
+              COALESCE(c.is_active, 1) AS category_is_active,
+              sub.name AS subcategory_name, sub.slug AS subcategory_slug,
+              COALESCE(sub.is_active, 1) AS subcategory_is_active
        FROM services s
        JOIN categories c ON s.category_id = c.id
        LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
@@ -374,6 +599,29 @@ router.put('/services/:id', async (req, res, next) => {
   }
 });
 
+router.patch('/services/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM services WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Service not found' });
+
+    const nextActive =
+      req.body?.is_active !== undefined
+        ? req.body.is_active
+          ? 1
+          : 0
+        : existing.is_active
+        ? 0
+        : 1;
+    const service = await queryOne(
+      'UPDATE services SET is_active = $1 WHERE id = $2 RETURNING *',
+      [nextActive, existing.id]
+    );
+    res.json({ service });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.delete('/services/:id', async (req, res, next) => {
   try {
     const result = await query('DELETE FROM services WHERE id = $1', [req.params.id]);
@@ -394,10 +642,26 @@ router.post('/import-rate-card', async (_req, res, next) => {
 });
 
 // Beauticians
+function formatBeauticianRow(bt) {
+  let categories = [];
+  try {
+    const parsed = JSON.parse(bt.categories_json || '[]');
+    if (Array.isArray(parsed)) categories = parsed;
+  } catch {
+    categories = [];
+  }
+  return { ...bt, categories };
+}
+
 router.get('/beauticians', async (_req, res, next) => {
   try {
-    const beauticians = await queryAll('SELECT * FROM beauticians ORDER BY id DESC');
-    res.json({ beauticians });
+    const rows = await queryAll(
+      `SELECT bt.*,
+              (SELECT COUNT(*)::int FROM bookings b WHERE b.beautician_id = bt.id AND b.status != 'Cancelled') AS bookings_count
+       FROM beauticians bt
+       ORDER BY bt.id DESC`
+    );
+    res.json({ beauticians: rows.map(formatBeauticianRow) });
   } catch (err) {
     next(err);
   }
@@ -405,15 +669,123 @@ router.get('/beauticians', async (_req, res, next) => {
 
 router.post('/beauticians', async (req, res, next) => {
   try {
-    const { name, phone, specialty, city } = req.body || {};
-    if (!name || !phone || !specialty) {
-      return res.status(400).json({ error: 'Name, phone, and specialty are required' });
+    const {
+      name,
+      phone,
+      email,
+      specialty,
+      city,
+      experience,
+      service_mode,
+      categories,
+      address,
+      id_proof,
+      photo,
+      notes,
+      rating,
+      is_available
+    } = req.body || {};
+
+    if (!name?.trim() || !phone?.trim()) {
+      return res.status(400).json({ error: 'Name and phone number are required' });
     }
-    const beautician = await queryOne(
-      'INSERT INTO beauticians (name, phone, specialty, city) VALUES ($1, $2, $3, $4) RETURNING *',
-      [name.trim(), phone.trim(), specialty.trim(), city?.trim() || 'Delhi NCR']
+
+    const catList = Array.isArray(categories)
+      ? categories.map((c) => String(c).trim()).filter(Boolean)
+      : [];
+    const cleanSpecialty = specialty?.trim() || catList.join(', ') || 'Salon & Beauty';
+
+    const row = await queryOne(
+      `INSERT INTO beauticians (
+         name, phone, email, specialty, city, experience, service_mode,
+         categories_json, address, id_proof, photo, notes, rating, is_available
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       RETURNING *`,
+      [
+        name.trim(),
+        phone.trim(),
+        email?.trim() || '',
+        cleanSpecialty,
+        city?.trim() || 'Mayur Vihar Phase 1, Delhi',
+        experience?.trim() || '1-3 Years',
+        ['home', 'salon', 'both'].includes(service_mode) ? service_mode : 'both',
+        JSON.stringify(catList),
+        address?.trim() || '',
+        id_proof?.trim() || '',
+        photo?.trim() || '',
+        notes?.trim() || '',
+        Math.min(5, Math.max(1, Number(rating || 4.9))),
+        is_available === false || is_available === 0 ? 0 : 1
+      ]
     );
-    res.status(201).json({ beautician });
+    res.status(201).json({ beautician: formatBeauticianRow({ ...row, bookings_count: 0 }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/beauticians/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT * FROM beauticians WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Beautician not found' });
+
+    const {
+      name,
+      phone,
+      email,
+      specialty,
+      city,
+      experience,
+      service_mode,
+      categories,
+      address,
+      id_proof,
+      photo,
+      notes,
+      rating,
+      is_available
+    } = req.body || {};
+
+    if (!name?.trim() || !phone?.trim()) {
+      return res.status(400).json({ error: 'Name and phone number are required' });
+    }
+
+    const catList = Array.isArray(categories)
+      ? categories.map((c) => String(c).trim()).filter(Boolean)
+      : formatBeauticianRow(existing).categories;
+    const cleanSpecialty = specialty?.trim() || catList.join(', ') || existing.specialty;
+
+    const updated = await queryOne(
+      `UPDATE beauticians
+       SET name = $1, phone = $2, email = $3, specialty = $4, city = $5,
+           experience = $6, service_mode = $7, categories_json = $8,
+           address = $9, id_proof = $10, photo = $11, notes = $12,
+           rating = $13, is_available = $14
+       WHERE id = $15
+       RETURNING *`,
+      [
+        name.trim(),
+        phone.trim(),
+        email !== undefined ? email.trim() : existing.email || '',
+        cleanSpecialty,
+        city?.trim() || existing.city || 'Mayur Vihar Phase 1, Delhi',
+        experience?.trim() || existing.experience || '1-3 Years',
+        ['home', 'salon', 'both'].includes(service_mode)
+          ? service_mode
+          : existing.service_mode || 'both',
+        JSON.stringify(catList),
+        address !== undefined ? address.trim() : existing.address || '',
+        id_proof !== undefined ? id_proof.trim() : existing.id_proof || '',
+        photo !== undefined ? photo.trim() : existing.photo || '',
+        notes !== undefined ? notes.trim() : existing.notes || '',
+        rating !== undefined
+          ? Math.min(5, Math.max(1, Number(rating)))
+          : Number(existing.rating || 4.9),
+        is_available !== undefined ? (is_available ? 1 : 0) : existing.is_available,
+        existing.id
+      ]
+    );
+    res.json({ beautician: formatBeauticianRow(updated) });
   } catch (err) {
     next(err);
   }
@@ -424,12 +796,31 @@ router.patch('/beauticians/:id', async (req, res, next) => {
     const existing = await queryOne('SELECT * FROM beauticians WHERE id = $1', [req.params.id]);
     if (!existing) return res.status(404).json({ error: 'Beautician not found' });
     const nextAvail =
-      req.body.is_available !== undefined ? (req.body.is_available ? 1 : 0) : existing.is_available;
+      req.body.is_available !== undefined
+        ? req.body.is_available
+          ? 1
+          : 0
+        : existing.is_available
+        ? 0
+        : 1;
     const beautician = await queryOne(
       'UPDATE beauticians SET is_available = $1 WHERE id = $2 RETURNING *',
       [nextAvail, existing.id]
     );
-    res.json({ beautician });
+    res.json({ beautician: formatBeauticianRow(beautician) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/beauticians/:id', async (req, res, next) => {
+  try {
+    const existing = await queryOne('SELECT id FROM beauticians WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Beautician not found' });
+
+    await query('UPDATE bookings SET beautician_id = NULL WHERE beautician_id = $1', [existing.id]);
+    await query('DELETE FROM beauticians WHERE id = $1', [existing.id]);
+    res.json({ deleted: true });
   } catch (err) {
     next(err);
   }
@@ -914,9 +1305,17 @@ router.put('/reviews/:id', async (req, res, next) => {
 
 router.delete('/reviews/:id', async (req, res, next) => {
   try {
-    const existing = await queryOne('SELECT id FROM reviews WHERE id = $1', [req.params.id]);
+    const existing = await queryOne('SELECT id, service_id FROM reviews WHERE id = $1', [
+      req.params.id
+    ]);
     if (!existing) return res.status(404).json({ error: 'Review not found' });
     await query('DELETE FROM reviews WHERE id = $1', [req.params.id]);
+    if (existing.service_id) {
+      await query(
+        'UPDATE services SET reviews_count = GREATEST(0, reviews_count - 1) WHERE id = $1',
+        [existing.service_id]
+      );
+    }
     res.json({ deleted: true });
   } catch (err) {
     next(err);

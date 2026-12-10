@@ -30,11 +30,21 @@ async function calculateBookingTotals(items, couponCode, customerPhone = '') {
 
   for (const item of items) {
     const svc = await queryOne(
-      'SELECT id, name, price FROM services WHERE id = $1 AND is_active = 1',
+      `SELECT s.id, s.name, s.price
+       FROM services s
+       JOIN categories c ON c.id = s.category_id
+       LEFT JOIN subcategories sub ON sub.id = s.subcategory_id
+       WHERE s.id = $1
+         AND s.is_active = 1
+         AND COALESCE(c.is_active, 1) = 1
+         AND (sub.id IS NULL OR COALESCE(sub.is_active, 1) = 1)`,
       [item.service_id]
     );
     if (!svc) {
-      throw Object.assign(new Error(`Service ID ${item.service_id} is unavailable`), { status: 400 });
+      throw Object.assign(
+        new Error('One or more selected services are currently paused or unavailable'),
+        { status: 400 }
+      );
     }
     const qty = Math.max(1, Number(item.quantity || 1));
     subtotal += Number(svc.price) * qty;
@@ -101,9 +111,16 @@ async function createBookingRecord(req, body, overrides = {}) {
     customer_phone
   );
 
-  const bookingCode = `BNH-${Math.floor(1000 + Math.random() * 9000)}`;
-  const paymentMethod = overrides.payment_method || (payment_method === 'Online' ? 'Online' : 'COD');
-  const paymentStatus = overrides.payment_status || (paymentMethod === 'Online' ? 'Paid' : 'Pending');
+  let bookingCode = `BNH-${100000 + crypto.randomInt(900000)}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const clash = await queryOne('SELECT id FROM bookings WHERE booking_code = $1', [bookingCode]);
+    if (!clash) break;
+    bookingCode = `BNH-${100000 + crypto.randomInt(900000)}`;
+  }
+
+  // Only verified Razorpay overrides can create Online / Paid bookings
+  const paymentMethod = overrides.payment_method || 'COD';
+  const paymentStatus = overrides.payment_status || 'Pending';
   const status = overrides.status || 'Pending';
 
   const booking = await queryOne(
@@ -251,9 +268,14 @@ router.post('/razorpay/verify', optionalAuth, async (req, res, next) => {
 
 router.get('/my', requireAuth, async (req, res, next) => {
   try {
+    const rawPhone = String(req.user.phone || '').replace(/\D/g, '');
+    const phone10 = rawPhone.length >= 10 ? rawPhone.slice(-10) : '';
     const bookings = await queryAll(
-      'SELECT * FROM bookings WHERE user_id = $1 ORDER BY id DESC',
-      [req.user.id]
+      `SELECT * FROM bookings
+       WHERE user_id = $1
+          OR ($2 <> '' AND RIGHT(REGEXP_REPLACE(COALESCE(customer_phone, ''), '[^0-9]', '', 'g'), 10) = $2)
+       ORDER BY id DESC`,
+      [req.user.id, phone10]
     );
     res.json({ bookings: await attachBookingItems(bookings) });
   } catch (err) {
@@ -352,8 +374,10 @@ router.patch('/:id/cancel', optionalAuth, async (req, res, next) => {
       const reqCode = String(req.body?.booking_code || '').trim().toUpperCase();
       const reqPhone = String(req.body?.customer_phone || '').replace(/\D/g, '').slice(-10);
       const bookPhone = String(booking.customer_phone || '').replace(/\D/g, '').slice(-10);
-      if (reqCode !== booking.booking_code.toUpperCase() && (!reqPhone || reqPhone !== bookPhone)) {
-        return res.status(403).json({ error: 'Booking verification required to cancel' });
+      if (reqCode !== booking.booking_code.toUpperCase() || !reqPhone || reqPhone !== bookPhone) {
+        return res
+          .status(403)
+          .json({ error: 'Both booking code and registered mobile number are required to cancel' });
       }
     }
     if (booking.status === 'Completed') {
