@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query, queryAll, queryOne, getPricingSettings, formatServiceRow } from '../db.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
+import { logUserActivity } from '../activityTracker.js';
 
 const router = Router();
 
@@ -226,10 +227,22 @@ router.get('/coupons/public', async (_req, res, next) => {
   }
 });
 
-router.post('/coupons/validate', async (req, res, next) => {
+router.post('/coupons/validate', optionalAuth, async (req, res, next) => {
   try {
     const { code, subtotal, phone } = req.body || {};
     const { coupon, discount } = await validateAndComputeCoupon(code, subtotal, phone);
+
+    if (req.user?.id || phone) {
+      await logUserActivity({
+        userId: req.user?.id || null,
+        phone: phone || req.user?.phone || '',
+        email: req.user?.email || '',
+        activityType: 'coupon_applied',
+        title: `Applied Coupon (${coupon.code})`,
+        details: `Discount -₹${discount} on subtotal ₹${subtotal}`,
+        req
+      });
+    }
 
     res.json({
       coupon: {
@@ -287,12 +300,12 @@ router.post('/services/:id/reviews', requireAuth, async (req, res, next) => {
     ]);
     if (!svc) return res.status(404).json({ error: 'Service not found' });
 
-    const userPhone = String(req.user.phone || '').trim();
+    const userPhone = normalizePhone10(req.user.phone || '');
     const completedRow = await queryOne(
       `SELECT COALESCE(SUM(bi.quantity), 0)::int AS completed_qty
        FROM booking_items bi
        JOIN bookings b ON b.id = bi.booking_id
-       WHERE (b.user_id = $1 OR ($2 <> '' AND b.customer_phone = $2))
+       WHERE (b.user_id = $1 OR ($2 <> '' AND RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) = $2))
          AND b.status = 'Completed'
          AND bi.service_id = $3`,
       [req.user.id, userPhone, svc.id]
@@ -339,6 +352,16 @@ router.post('/services/:id/reviews', requireAuth, async (req, res, next) => {
       newCount,
       svc.id
     ]);
+
+    await logUserActivity({
+      userId: req.user.id,
+      phone: req.user.phone || '',
+      email: req.user.email || '',
+      activityType: 'review_submitted',
+      title: `Posted ${numRating}★ Review`,
+      details: `Service #${svc.id}: "${cleanComment.slice(0, 120)}"`,
+      req
+    });
 
     res.status(201).json({ review, rating: newRating, reviews_count: newCount });
   } catch (err) {

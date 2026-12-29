@@ -4,6 +4,7 @@ import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import { query, queryAll, queryOne } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
+import { logUserActivity } from '../activityTracker.js';
 
 const router = Router();
 const resumeUpload = multer({
@@ -43,6 +44,15 @@ router.post('/addresses', requireAuth, async (req, res, next) => {
       'INSERT INTO saved_addresses (user_id, label, city, address) VALUES ($1, $2, $3, $4) RETURNING *',
       [req.user.id, label?.trim() || 'Home', city.trim(), address.trim()]
     );
+    await logUserActivity({
+      userId: req.user.id,
+      phone: req.user.phone || '',
+      email: req.user.email || '',
+      activityType: 'address_saved',
+      title: 'Saved Service Address',
+      details: `${saved.label} (${saved.city}): ${saved.address}`,
+      req
+    });
     res.status(201).json({ address: saved });
   } catch (err) {
     next(err);
@@ -56,6 +66,15 @@ router.delete('/addresses/:id', requireAuth, async (req, res, next) => {
       [req.params.id, req.user.id]
     );
     if (result.rowCount === 0) return res.status(404).json({ error: 'Address not found' });
+    await logUserActivity({
+      userId: req.user.id,
+      phone: req.user.phone || '',
+      email: req.user.email || '',
+      activityType: 'address_deleted',
+      title: 'Removed Saved Address',
+      details: `Address #${req.params.id} removed`,
+      req
+    });
     res.json({ deleted: true });
   } catch (err) {
     next(err);

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { query, queryOne } from '../db.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
+import { getClientIp, logUserActivity, recordOtpAttempt } from '../activityTracker.js';
 
 const router = Router();
 
@@ -24,6 +25,37 @@ function normalizePhone(raw) {
   const digits = String(raw || '').replace(/\D/g, '');
   if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
   return digits;
+}
+
+async function recordUserLogin(user, req, method = 'otp') {
+  if (!user?.id) return;
+  const ipAddress = getClientIp(req);
+  const userAgent = String(req?.headers?.['user-agent'] || '').slice(0, 250);
+  const label = method === 'password' ? 'Admin Portal Login' : 'Verified Mobile OTP Login';
+  await query(
+    `UPDATE users
+     SET is_verified = 1,
+         last_login_at = CURRENT_TIMESTAMP,
+         login_count = COALESCE(login_count, 0) + 1,
+         last_login_ip = $1
+     WHERE id = $2`,
+    [ipAddress, user.id]
+  );
+  await query(
+    `INSERT INTO user_login_logs (user_id, phone, email, login_method, ip_address, user_agent)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [user.id, user.phone || '', user.email || '', method, ipAddress, userAgent]
+  );
+  await logUserActivity({
+    userId: user.id,
+    phone: user.phone || '',
+    email: user.email || '',
+    activityType: 'login_verified',
+    title: label,
+    details: `${method === 'password' ? 'Signed in with email/password' : 'OTP verified successfully'}${ipAddress ? ` from IP ${ipAddress}` : ''}`,
+    metadata: { method },
+    req
+  });
 }
 
 function getFast2SmsOtpConfig() {
@@ -72,26 +104,36 @@ router.post('/send-otp', async (req, res, next) => {
         .json({ error: 'Too many OTP requests. Please wait a few minutes and try again.' });
     }
 
-    const existingUser = await queryOne('SELECT id, name FROM users WHERE phone = $1', [phone]);
+    const existingUser = await queryOne(
+      'SELECT id, name, COALESCE(is_verified, 1)::int AS is_verified FROM users WHERE phone = $1',
+      [phone]
+    );
     const cfg = getFast2SmsOtpConfig();
 
     if (cfg) {
-      await callFast2SmsOtpApi(
-        'send',
-        {
-          mobile: phone,
-          otp_id: cfg.otpId,
-          otp_expiry: cfg.otpExpiry,
-          otp_length: cfg.otpLength
-        },
-        cfg.apiKey
-      );
+      try {
+        await callFast2SmsOtpApi(
+          'send',
+          {
+            mobile: phone,
+            otp_id: cfg.otpId,
+            otp_expiry: cfg.otpExpiry,
+            otp_length: cfg.otpLength
+          },
+          cfg.apiKey
+        );
+      } catch (smsErr) {
+        await recordOtpAttempt({ phone, smsSent: false, isResend: false, req }).catch(() => {});
+        throw smsErr;
+      }
+
+      await recordOtpAttempt({ phone, smsSent: true, isResend: false, req });
 
       return res.json({
         sent: true,
         smsSent: true,
         phone,
-        isNewUser: !existingUser,
+        isNewUser: !existingUser || Number(existingUser.is_verified) === 0,
         message: 'OTP sent via Fast2SMS to your mobile number'
       });
     }
@@ -106,11 +148,13 @@ router.post('/send-otp', async (req, res, next) => {
       expiresAt
     ]);
 
+    await recordOtpAttempt({ phone, smsSent: false, isResend: false, req });
+
     res.json({
       sent: true,
       smsSent: false,
       phone,
-      isNewUser: !existingUser,
+      isNewUser: !existingUser || Number(existingUser.is_verified) === 0,
       message: 'OTP generated (add FAST2SMS_API_KEY & FAST2SMS_OTP_ID for live SMS)',
       demoOtp: otp
     });
@@ -137,6 +181,7 @@ router.post('/resend-otp', async (req, res, next) => {
     const cfg = getFast2SmsOtpConfig();
     if (cfg) {
       await callFast2SmsOtpApi('resend', { mobile: phone }, cfg.apiKey);
+      await recordOtpAttempt({ phone, smsSent: true, isResend: true, req });
       return res.json({ sent: true, smsSent: true, phone, message: 'OTP resent via Fast2SMS' });
     }
 
@@ -148,6 +193,8 @@ router.post('/resend-otp', async (req, res, next) => {
       otp,
       expiresAt
     ]);
+
+    await recordOtpAttempt({ phone, smsSent: false, isResend: true, req });
 
     res.json({ sent: true, smsSent: false, phone, message: 'OTP resent', demoOtp: otp });
   } catch (err) {
@@ -178,6 +225,13 @@ router.post('/verify-otp', async (req, res, next) => {
       try {
         await callFast2SmsOtpApi('verify', { mobile: phone, otp }, cfg.apiKey);
       } catch (err) {
+        await logUserActivity({
+          phone,
+          activityType: 'otp_failed',
+          title: 'OTP Verification Failed',
+          details: err.message || 'Invalid or expired OTP',
+          req
+        });
         return res.status(401).json({ error: err.message || 'Invalid or expired OTP' });
       }
     } else {
@@ -187,13 +241,20 @@ router.post('/verify-otp', async (req, res, next) => {
       );
 
       if (!record || Number(record.expires_at) < Date.now()) {
+        await logUserActivity({
+          phone,
+          activityType: 'otp_failed',
+          title: 'OTP Verification Failed',
+          details: 'Invalid or expired OTP entered',
+          req
+        });
         return res.status(401).json({ error: 'Invalid or expired OTP' });
       }
       await query('DELETE FROM otp_codes WHERE phone = $1', [phone]);
     }
 
     let user = await queryOne(
-      'SELECT id, name, email, phone, role FROM users WHERE phone = $1',
+      'SELECT id, name, email, phone, role, COALESCE(is_verified, 1)::int AS is_verified FROM users WHERE phone = $1',
       [phone]
     );
 
@@ -202,10 +263,32 @@ router.post('/verify-otp', async (req, res, next) => {
       const placeholderEmail = `user.${phone}@bnhbeauty.local`;
       const randomHash = bcrypt.hashSync(otp + phone + Date.now(), 10);
       user = await queryOne(
-        'INSERT INTO users (name, email, phone, password_hash, role) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, email, phone, role',
+        'INSERT INTO users (name, email, phone, password_hash, role, is_verified) VALUES ($1, $2, $3, $4, $5, 1) RETURNING id, name, email, phone, role, is_verified',
         [userName, placeholderEmail, phone, randomHash, 'customer']
       );
+    } else {
+      const nextName =
+        name && (!user.name || /^((Unverified Lead|B&H Guest)\s*\()/i.test(user.name))
+          ? name
+          : /^Unverified Lead\s*\(/i.test(user.name || '')
+            ? `B&H Guest (${phone.slice(-4)})`
+            : user.name;
+      const nextHash =
+        user.password_hash === 'otp-pending' ? bcrypt.hashSync(otp + phone + Date.now(), 10) : undefined;
+      if (nextHash) {
+        user = await queryOne(
+          'UPDATE users SET name = $1, is_verified = 1, password_hash = $2 WHERE id = $3 RETURNING id, name, email, phone, role, is_verified',
+          [nextName, nextHash, user.id]
+        );
+      } else {
+        user = await queryOne(
+          'UPDATE users SET name = $1, is_verified = 1 WHERE id = $2 RETURNING id, name, email, phone, role, is_verified',
+          [nextName, user.id]
+        );
+      }
     }
+
+    await recordUserLogin(user, req, 'otp');
 
     res.json({ token: signToken(user), user });
   } catch (err) {
@@ -243,6 +326,8 @@ router.post('/login', async (req, res, next) => {
         .json({ error: 'Please sign in with your mobile number & OTP.' });
     }
 
+    await recordUserLogin(user, req, 'password');
+
     const safeUser = {
       id: user.id,
       name: user.name,
@@ -259,11 +344,23 @@ router.post('/login', async (req, res, next) => {
 
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
-    const user = await queryOne(
-      'SELECT id, name, email, phone, role, created_at FROM users WHERE id = $1',
+    let user = await queryOne(
+      'SELECT id, name, email, phone, role, created_at, last_login_at, login_count FROM users WHERE id = $1',
       [req.user.id]
     );
     if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!user.last_login_at) {
+      const ipAddress = getClientIp(req);
+      user = await queryOne(
+        `UPDATE users
+         SET last_login_at = CURRENT_TIMESTAMP,
+             login_count = GREATEST(COALESCE(login_count, 0), 1),
+             last_login_ip = COALESCE(NULLIF(last_login_ip, ''), $1)
+         WHERE id = $2
+         RETURNING id, name, email, phone, role, created_at, last_login_at, login_count`,
+        [ipAddress, req.user.id]
+      );
+    }
     res.json({ user });
   } catch (err) {
     next(err);
@@ -315,9 +412,19 @@ router.put('/profile', requireAuth, async (req, res, next) => {
     }
 
     const user = await queryOne(
-      'UPDATE users SET name = $1, phone = $2, email = $3 WHERE id = $4 RETURNING id, name, email, phone, role, created_at',
+      'UPDATE users SET name = $1, phone = $2, email = $3 WHERE id = $4 RETURNING id, name, email, phone, role, created_at, COALESCE(is_verified, 1)::int AS is_verified',
       [name.trim(), nextPhone, nextEmail, req.user.id]
     );
+
+    await logUserActivity({
+      userId: user.id,
+      phone: user.phone,
+      email: user.email,
+      activityType: 'profile_updated',
+      title: 'Updated Profile Details',
+      details: `Name: ${user.name}${user.phone ? ` • Phone: ${user.phone}` : ''}${user.email && !user.email.endsWith('@bnhbeauty.local') ? ` • Email: ${user.email}` : ''}`,
+      req
+    });
 
     res.json({ token: signToken(user), user });
   } catch (err) {

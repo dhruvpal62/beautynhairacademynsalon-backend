@@ -346,6 +346,39 @@ export async function initDatabase() {
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS user_login_logs (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      phone TEXT,
+      email TEXT,
+      login_method TEXT NOT NULL DEFAULT 'otp',
+      ip_address TEXT,
+      user_agent TEXT,
+      logged_in_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS user_activity_logs (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      phone TEXT,
+      email TEXT,
+      activity_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      details TEXT,
+      metadata TEXT DEFAULT '{}',
+      ip_address TEXT,
+      user_agent TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_ip TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_otp_at TIMESTAMP;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMP;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_activity_type TEXT;
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_order_id TEXT;
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS hygiene_kit_fee INTEGER NOT NULL DEFAULT 0;

@@ -1,6 +1,6 @@
 import { query, queryAll, initDatabase, pool } from './db.js';
 
-const INDIAN_NAMES = [
+export const INDIAN_NAMES = [
   'Ananya Sharma', 'Priya Verma', 'Riya Malhotra', 'Kriti Gupta', 'Neha Kapoor',
   'Meera Nair', 'Pooja Singh', 'Sneha Joshi', 'Aditi Khanna', 'Divya Agarwal',
   'Kavya Reddy', 'Sakshi Tiwari', 'Swati Mishra', 'Tanya Bansal', 'Ishita Roy',
@@ -15,7 +15,7 @@ const INDIAN_NAMES = [
   'Sana Siddiqui', 'Jaspreet Gill', 'Prerna Kaul', 'Vanshika Goel', 'Esha Chatterjee'
 ];
 
-function getTemplatesForService(svc) {
+export function getTemplatesForService(svc) {
   const text = `${svc.name || ''} ${svc.subcategory_slug || ''} ${svc.category_slug || ''}`.toLowerCase();
   const name = svc.name;
 
@@ -104,11 +104,11 @@ function getTemplatesForService(svc) {
   ];
 }
 
-async function seedAllServiceReviews() {
+export async function seedAllServiceReviews({ closePool = false } = {}) {
   await initDatabase();
 
   const services = await queryAll(
-    `SELECT s.id, s.name, s.rating, s.reviews_count,
+    `SELECT s.id, s.slug, s.name, s.rating, s.reviews_count,
             c.slug AS category_slug, sc.slug AS subcategory_slug
      FROM services s
      LEFT JOIN categories c ON c.id = s.category_id
@@ -129,18 +129,23 @@ async function seedAllServiceReviews() {
 
   for (let i = 0; i < services.length; i++) {
     const svc = services[i];
-    const targetRating = TARGET_RATINGS[(svc.id + i) % TARGET_RATINGS.length];
+    const currentRating = Number(svc.rating || 0);
+    const targetRating =
+      currentRating >= 4.6 && currentRating <= 4.9
+        ? currentRating
+        : TARGET_RATINGS[(svc.id + i) % TARGET_RATINGS.length];
     const existingCnt = existingCounts.get(svc.id) || 0;
     const templates = getTemplatesForService(svc);
 
-    const desiredReviews = i % 3 === 0 ? 3 : 2;
+    const isGuide = String(svc.slug || '').startsWith('guide-');
+    const desiredReviews = isGuide ? 4 : i % 3 === 0 ? 3 : 2;
     const toInsert = Math.max(0, desiredReviews - existingCnt);
 
     for (let j = 0; j < toInsert; j++) {
       const author = INDIAN_NAMES[(svc.id * 7 + j * 13 + i) % INDIAN_NAMES.length];
-      const comment = templates[(j + i) % templates.length];
-      const starRating = j === 1 && targetRating <= 4.7 ? 4 : 5;
-      const isFeatured = starRating === 5 && j === 0 && i % 10 === 0 ? 1 : 0;
+      const comment = templates[(existingCnt + j + i) % templates.length];
+      const starRating = !isGuide && j === 1 && targetRating <= 4.7 ? 4 : 5;
+      const isFeatured = starRating === 5 && j === 0 && (isGuide || i % 10 === 0) ? 1 : 0;
 
       insertRows.push([svc.id, author, starRating, comment, isFeatured]);
     }
@@ -203,10 +208,16 @@ async function seedAllServiceReviews() {
     summary: summary[0]
   });
 
-  await pool.end();
+  if (closePool) {
+    await pool.end();
+  }
+  return { updatedServices, insertedReviews, summary: summary[0] };
 }
 
-seedAllServiceReviews().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+import { pathToFileURL } from 'node:url';
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  seedAllServiceReviews({ closePool: true }).catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

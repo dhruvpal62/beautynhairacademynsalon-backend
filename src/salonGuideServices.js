@@ -1,4 +1,5 @@
 import { buildDefaultServiceFaqs } from './serviceFaqs.js';
+import { getTemplatesForService, INDIAN_NAMES } from './seedServiceReviews.js';
 
 export const GUIDE_URLS = {
   bridal_makeup_app: 'https://res.cloudinary.com/hv2c92zk/image/upload/v1798449980/bnh-guide/bridal_makeup_app.jpg',
@@ -1258,6 +1259,46 @@ export const SALON_GUIDE_SERVICES = [
   },
 ];
 
+const buildProductCards = (item) => {
+  const imgs = [item.image, ...(item.gallery_images || []), ...(item.overview_images || [])].filter(Boolean);
+  return (item.products_used || []).map((prod, idx) => {
+    if (prod && typeof prod === 'object') {
+      return {
+        name: String(prod.name || '').trim(),
+        detail: String(prod.detail || '').trim(),
+        image: String(prod.image || imgs[idx % imgs.length] || item.image || '').trim(),
+      };
+    }
+    const name = String(prod || '').trim();
+    return {
+      name,
+      detail: `Genuine sealed salon-grade ${name.toLowerCase()} & sterilised equipment prepared fresh for ${item.name}.`,
+      image: imgs[idx % imgs.length] || item.image || '',
+    };
+  });
+};
+
+const buildExtraSections = (item) => {
+  const imgs = [
+    ...(item.gallery_images || []),
+    ...(item.overview_images || []),
+    item.image,
+  ].filter(Boolean);
+  const priceLabel = Number(item.price || 0).toLocaleString('en-IN');
+  return [
+    {
+      title: 'Studio Hygiene & Sealed-Product Promise',
+      content: `• 100% genuine branded kits opened fresh before your ${item.name} session.\n• Single-use disposable towels, aprons, spatulas & UV/sanitised instruments for complete skin & scalp safety.\n• Transparent flat guide rate of ₹${priceLabel} (${item.duration_mins} mins) with zero hidden add-ons.`,
+      image: imgs[1] || imgs[0] || '',
+    },
+    {
+      title: `${item.name} — Session Checklist & Suitability`,
+      content: `Best Suited For: ${item.suitable_for || 'All salon guests'}\nService Mode: ${item.service_mode || 'At Salon / At Home'}\nIncluded in Session: ${item.inclusions}\nMandatory Note: Please review the Pre-Care & After-Care instructions above and share any allergy or medical concern during consultation.`,
+      image: imgs[2] || imgs[0] || '',
+    },
+  ];
+};
+
 export const SALON_GUIDE_SLUGS = SALON_GUIDE_SERVICES.map((s) => s.slug);
 
 export async function syncSalonGuideServices(db) {
@@ -1333,12 +1374,12 @@ export async function syncSalonGuideServices(db) {
       overview_images: item.overview_images || [],
       procedure_steps: item.procedure_steps || [],
       benefits: item.benefits || [],
-      products_used: item.products_used || [],
+      products_used: buildProductCards(item),
       suitable_for: item.suitable_for || '',
       before_care: item.before_care || [],
       after_care: item.after_care || [],
       faqs,
-      extra_sections: [],
+      extra_sections: buildExtraSections(item),
     };
 
     const { rows: existing } = await db.query(
@@ -1346,7 +1387,9 @@ export async function syncSalonGuideServices(db) {
       [item.slug]
     );
 
+    let serviceId;
     if (existing.length) {
+      serviceId = existing[0].id;
       await db.query(
         `UPDATE services SET
           category_id = $1,
@@ -1387,12 +1430,12 @@ export async function syncSalonGuideServices(db) {
         ]
       );
     } else {
-      await db.query(
+      const { rows: insertedSvc } = await db.query(
         `INSERT INTO services (
           category_id, subcategory_id, name, slug, description, inclusions,
           duration_mins, original_price, price, rating, reviews_count,
           image, gallery_images, rich_details, badge, service_mode, is_package, is_active
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, 1)`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, 1) RETURNING id`,
         [
           salonCat.id,
           subId,
@@ -1412,6 +1455,35 @@ export async function syncSalonGuideServices(db) {
           item.service_mode,
         ]
       );
+      serviceId = insertedSvc[0].id;
+    }
+
+    const { rows: revCntRows } = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM reviews WHERE service_id = $1`,
+      [serviceId]
+    );
+    const existingRevCnt = Number(revCntRows[0]?.cnt || 0);
+    if (existingRevCnt < 4) {
+      const templates = getTemplatesForService({
+        name: item.name,
+        category_slug: item.faqCategorySlug || 'salon',
+        subcategory_slug: item.subcategory_slug,
+      });
+      const extraGuideReviews = [
+        ...templates,
+        `Followed all ${item.procedure_steps.length} steps properly during my ${item.name} appointment. Transparent ₹${item.price} pricing and great results!`,
+      ];
+      for (let j = existingRevCnt; j < 4; j++) {
+        const author = INDIAN_NAMES[(serviceId * 7 + j * 11 + synced) % INDIAN_NAMES.length];
+        const comment = extraGuideReviews[j % extraGuideReviews.length];
+        const starRating = j === 3 ? 4 : 5;
+        const isFeatured = j === 0 ? 1 : 0;
+        await db.query(
+          `INSERT INTO reviews (service_id, user_id, author_name, rating, comment, is_featured, is_verified)
+           VALUES ($1, NULL, $2, $3, $4, $5, 1)`,
+          [serviceId, author, starRating, comment, isFeatured]
+        );
+      }
     }
     synced++;
   }

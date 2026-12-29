@@ -1461,6 +1461,186 @@ router.delete('/reviews/:id', async (req, res, next) => {
   }
 });
 
+// ================= USERS LIST & LOGIN ACTIVITY =================
+router.get('/users', async (req, res, next) => {
+  try {
+    const roleFilter = String(req.query?.role || '').trim().toLowerCase();
+    const params = [];
+    let whereSql = '';
+    if (roleFilter === 'customer' || roleFilter === 'admin') {
+      params.push(roleFilter);
+      whereSql = `WHERE u.role = $1`;
+    }
+
+    const users = await queryAll(
+      `SELECT
+         u.id,
+         u.name,
+         u.email,
+         u.phone,
+         u.role,
+         COALESCE(u.is_verified, 1)::int AS is_verified,
+         u.created_at,
+         u.last_login_at,
+         u.last_otp_at,
+         COALESCE(u.otp_attempts, 0)::int AS otp_attempts,
+         u.last_activity_at,
+         u.last_activity_type,
+         COALESCE(u.login_count, 0)::int AS login_count,
+         u.last_login_ip,
+         (
+           SELECT COUNT(*)::int FROM user_activity_logs a WHERE a.user_id = u.id
+         ) AS activity_count,
+         (
+           SELECT COUNT(*)::int FROM bookings b
+           WHERE b.user_id = u.id OR (
+             COALESCE(u.phone, '') <> '' AND
+             RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+             RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+           )
+         ) AS bookings_count,
+         (
+           SELECT COALESCE(SUM(b.total), 0)::int FROM bookings b
+           WHERE (
+             b.user_id = u.id OR (
+               COALESCE(u.phone, '') <> '' AND
+               RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+               RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+             )
+           )
+             AND b.status != 'Cancelled'
+         ) AS total_spent,
+         (
+           SELECT MAX(b.created_at) FROM bookings b
+           WHERE b.user_id = u.id OR (
+             COALESCE(u.phone, '') <> '' AND
+             RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+             RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+           )
+         ) AS last_booking_at,
+         (
+           SELECT b.city FROM bookings b
+           WHERE b.user_id = u.id OR (
+             COALESCE(u.phone, '') <> '' AND
+             RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+             RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+           )
+           ORDER BY b.id DESC LIMIT 1
+         ) AS last_booking_city,
+         (
+           SELECT sa.city FROM saved_addresses sa
+           WHERE sa.user_id = u.id
+           ORDER BY sa.id DESC LIMIT 1
+         ) AS saved_city,
+         (
+           SELECT sa.address FROM saved_addresses sa
+           WHERE sa.user_id = u.id
+           ORDER BY sa.id DESC LIMIT 1
+         ) AS saved_address
+       FROM users u
+       ${whereSql}
+       ORDER BY COALESCE(u.last_activity_at, u.last_login_at, u.last_otp_at, u.created_at) DESC, u.id DESC`,
+      params
+    );
+
+    const recentLogins = await queryAll(
+      `SELECT l.id, l.user_id, l.phone, l.email, l.login_method, l.ip_address, l.logged_in_at,
+              u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
+       FROM user_login_logs l
+       LEFT JOIN users u ON u.id = l.user_id
+       ORDER BY l.id DESC
+       LIMIT 40`
+    );
+
+    const recentActivities = await queryAll(
+      `SELECT a.id, a.user_id, a.phone, a.email, a.activity_type, a.title, a.details,
+              a.ip_address, a.user_agent, a.created_at,
+              u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
+       FROM user_activity_logs a
+       LEFT JOIN users u ON u.id = a.user_id
+       ORDER BY a.id DESC
+       LIMIT 80`
+    );
+
+    const summaryRow = await queryOne(
+      `SELECT
+         COUNT(*) FILTER (WHERE role = 'customer')::int AS total_customers,
+         COUNT(*) FILTER (WHERE role = 'admin')::int AS total_admins,
+         COUNT(*) FILTER (WHERE role = 'customer' AND COALESCE(is_verified, 1) = 1)::int AS verified_customers,
+         COUNT(*) FILTER (WHERE role = 'customer' AND COALESCE(is_verified, 1) = 0)::int AS unverified_customers,
+         COUNT(*) FILTER (WHERE role = 'customer' AND last_login_at IS NOT NULL)::int AS logged_in_customers,
+         COUNT(*) FILTER (
+           WHERE role = 'customer'
+             AND COALESCE(last_activity_at, last_login_at, last_otp_at) IS NOT NULL
+             AND (COALESCE(last_activity_at, last_login_at, last_otp_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+         )::int AS active_today
+       FROM users`
+    );
+
+    res.json({
+      users,
+      recentLogins,
+      recentActivities,
+      summary: summaryRow || {
+        total_customers: 0,
+        total_admins: 0,
+        verified_customers: 0,
+        unverified_customers: 0,
+        logged_in_customers: 0,
+        active_today: 0
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/users/:id/history', async (req, res, next) => {
+  try {
+    const userId = Number(req.params.id);
+    const user = await queryOne(
+      `SELECT id, name, email, phone, role, COALESCE(is_verified, 1)::int AS is_verified,
+              created_at, last_login_at, last_otp_at, COALESCE(otp_attempts, 0)::int AS otp_attempts,
+              last_activity_at, last_activity_type,
+              COALESCE(login_count, 0)::int AS login_count, last_login_ip
+       FROM users WHERE id = $1`,
+      [userId]
+    );
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const addresses = await queryAll(
+      'SELECT * FROM saved_addresses WHERE user_id = $1 ORDER BY id DESC',
+      [userId]
+    );
+    const loginLogs = await queryAll(
+      'SELECT * FROM user_login_logs WHERE user_id = $1 ORDER BY id DESC LIMIT 30',
+      [userId]
+    );
+    const activityLogs = await queryAll(
+      `SELECT * FROM user_activity_logs
+       WHERE user_id = $1 OR ($2 <> '' AND phone = $2)
+       ORDER BY id DESC LIMIT 80`,
+      [userId, user.phone || '']
+    );
+    const bookings = await queryAll(
+      `SELECT id, booking_code, customer_name, customer_phone, city, address, service_mode,
+              booking_date, time_slot, total, payment_method, payment_status, status, created_at
+       FROM bookings
+       WHERE user_id = $1 OR (
+         $2 <> '' AND
+         RIGHT(REGEXP_REPLACE(COALESCE(customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+         RIGHT(REGEXP_REPLACE($2, '[^0-9]', '', 'g'), 10)
+       )
+       ORDER BY id DESC LIMIT 30`,
+      [userId, user.phone || '']
+    );
+
+    res.json({ user, addresses, loginLogs, activityLogs, bookings });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ================= ORDER PRICING & FEES SETTINGS =================
 router.get('/settings/pricing', async (_req, res, next) => {
   try {

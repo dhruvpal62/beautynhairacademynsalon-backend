@@ -4,6 +4,7 @@ import Razorpay from 'razorpay';
 import { query, queryAll, queryOne, getPricingSettings } from '../db.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 import { validateAndComputeCoupon } from './services.js';
+import { logUserActivity, normalizePhone10 } from '../activityTracker.js';
 
 const router = Router();
 
@@ -136,6 +137,9 @@ async function createBookingRecord(req, body, overrides = {}) {
   const paymentStatus = overrides.payment_status || 'Pending';
   const status = overrides.status || 'Pending';
 
+  const cleanPhone = normalizePhone10(customer_phone);
+  const storedPhone = cleanPhone.length === 10 ? cleanPhone : customer_phone.trim();
+
   const booking = await queryOne(
     `INSERT INTO bookings (
       booking_code, user_id, customer_name, customer_phone, customer_email,
@@ -149,7 +153,7 @@ async function createBookingRecord(req, body, overrides = {}) {
       bookingCode,
       req.user?.id || null,
       customer_name.trim(),
-      customer_phone.trim(),
+      storedPhone,
       customer_email?.trim() || null,
       city.trim(),
       address.trim(),
@@ -177,6 +181,26 @@ async function createBookingRecord(req, body, overrides = {}) {
       [booking.id, ri.service_id, ri.service_name, ri.price, ri.quantity]
     );
   }
+
+  if (req.user?.id) {
+    await query(
+      `UPDATE users
+       SET name = CASE WHEN name ~* '^(Unverified Lead|B&H Guest)\\s*\\(' THEN $1 ELSE name END
+       WHERE id = $2`,
+      [customer_name.trim(), req.user.id]
+    ).catch(() => {});
+  }
+
+  await logUserActivity({
+    userId: req.user?.id || null,
+    phone: cleanPhone || customer_phone.trim(),
+    email: customer_email?.trim() || req.user?.email || '',
+    activityType: 'booking_created',
+    title: `Booking Placed (${booking.booking_code})`,
+    details: `${resolvedItems.map((i) => `${i.service_name} x${i.quantity}`).join(', ')} • ₹${total} (${paymentMethod}) • ${city.trim()}`,
+    metadata: { bookingId: booking.id, total, paymentMethod },
+    req
+  });
 
   const [enriched] = await attachBookingItems([booking]);
   return enriched;
@@ -219,6 +243,17 @@ router.post('/razorpay/order', optionalAuth, async (req, res, next) => {
         hygiene_kit_fee: String(hygiene_kit_fee),
         platform_tax_fee: String(platform_tax_fee)
       }
+    });
+
+    await logUserActivity({
+      userId: req.user?.id || null,
+      phone: customer_phone || req.user?.phone || '',
+      email: req.user?.email || '',
+      activityType: 'payment_initiated',
+      title: 'Started Online Payment',
+      details: `Razorpay order ${order.id} created for ₹${total}`,
+      metadata: { orderId: order.id, total },
+      req
     });
 
     res.json({
@@ -309,12 +344,12 @@ router.get('/my', requireAuth, async (req, res, next) => {
 
 router.get('/review-eligibility', requireAuth, async (req, res, next) => {
   try {
-    const userPhone = String(req.user.phone || '').trim();
+    const userPhone = normalizePhone10(req.user.phone || '');
     const completedRows = await queryAll(
       `SELECT bi.service_id, COALESCE(SUM(bi.quantity), 0)::int AS completed_qty
        FROM booking_items bi
        JOIN bookings b ON b.id = bi.booking_id
-       WHERE (b.user_id = $1 OR ($2 <> '' AND b.customer_phone = $2))
+       WHERE (b.user_id = $1 OR ($2 <> '' AND RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) = $2))
          AND b.status = 'Completed'
        GROUP BY bi.service_id`,
       [req.user.id, userPhone]
@@ -413,6 +448,15 @@ router.patch('/:id/cancel', optionalAuth, async (req, res, next) => {
       [booking.id]
     );
     const [enriched] = await attachBookingItems([updated]);
+    await logUserActivity({
+      userId: booking.user_id || req.user?.id || null,
+      phone: booking.customer_phone || req.user?.phone || '',
+      email: booking.customer_email || req.user?.email || '',
+      activityType: 'booking_cancelled',
+      title: `Cancelled Booking (${booking.booking_code})`,
+      details: `Booking #${booking.id} (${booking.booking_code}) cancelled`,
+      req
+    });
     res.json({ booking: enriched });
   } catch (err) {
     next(err);
