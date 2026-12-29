@@ -31,16 +31,25 @@ pool.on('error', (err) => {
 });
 
 export async function query(text, params = []) {
-  return pool.query(text, params);
+  try {
+    return await pool.query(text, params);
+  } catch (err) {
+    const isReadOnly = /^\s*(SELECT|WITH)\b/i.test(String(text || ''));
+    const isTransient = err?.code === 'ECONNRESET' || err?.code === 'EPIPE';
+    if (isReadOnly && isTransient) {
+      return pool.query(text, params);
+    }
+    throw err;
+  }
 }
 
 export async function queryOne(text, params = []) {
-  const res = await pool.query(text, params);
+  const res = await query(text, params);
   return res.rows[0] || null;
 }
 
 export async function queryAll(text, params = []) {
-  const res = await pool.query(text, params);
+  const res = await query(text, params);
   return res.rows;
 }
 

@@ -1462,15 +1462,50 @@ router.delete('/reviews/:id', async (req, res, next) => {
 });
 
 // ================= USERS LIST & LOGIN ACTIVITY =================
+function buildIstDateCondition(colExpr, { datePreset, fromDate, toDate }, params) {
+  const istDateExpr = `(${colExpr} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date`;
+  if (datePreset === 'today') {
+    return `${istDateExpr} = (NOW() AT TIME ZONE 'Asia/Kolkata')::date`;
+  }
+  if (datePreset === 'yesterday') {
+    return `${istDateExpr} = ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1)`;
+  }
+  if (datePreset === '7d') {
+    return `${istDateExpr} >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 6)`;
+  }
+  if (datePreset === '30d') {
+    return `${istDateExpr} >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 29)`;
+  }
+  if (datePreset === 'custom' || fromDate || toDate) {
+    const clauses = [];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate || '')) {
+      params.push(fromDate);
+      clauses.push(`${istDateExpr} >= $${params.length}::date`);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(toDate || '')) {
+      params.push(toDate);
+      clauses.push(`${istDateExpr} <= $${params.length}::date`);
+    }
+    if (clauses.length > 0) return clauses.join(' AND ');
+  }
+  return '';
+}
+
 router.get('/users', async (req, res, next) => {
   try {
     const roleFilter = String(req.query?.role || '').trim().toLowerCase();
+    const datePreset = String(req.query?.datePreset || 'all').trim().toLowerCase();
+    const fromDate = String(req.query?.fromDate || '').trim();
+    const toDate = String(req.query?.toDate || '').trim();
+    const dateRange = { datePreset, fromDate, toDate };
+
     const params = [];
-    let whereSql = '';
+    const userClauses = [];
     if (roleFilter === 'customer' || roleFilter === 'admin') {
       params.push(roleFilter);
-      whereSql = `WHERE u.role = $1`;
+      userClauses.push(`u.role = $${params.length}`);
     }
+    const whereSql = userClauses.length ? `WHERE ${userClauses.join(' AND ')}` : '';
 
     const users = await queryAll(
       `SELECT
@@ -1543,23 +1578,31 @@ router.get('/users', async (req, res, next) => {
       params
     );
 
+    const loginParams = [];
+    const loginCond = buildIstDateCondition('l.logged_in_at', dateRange, loginParams);
     const recentLogins = await queryAll(
       `SELECT l.id, l.user_id, l.phone, l.email, l.login_method, l.ip_address, l.logged_in_at,
               u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
        FROM user_login_logs l
        LEFT JOIN users u ON u.id = l.user_id
+       ${loginCond ? `WHERE ${loginCond}` : ''}
        ORDER BY l.id DESC
-       LIMIT 40`
+       LIMIT 150`,
+      loginParams
     );
 
+    const actParams = [];
+    const actCond = buildIstDateCondition('a.created_at', dateRange, actParams);
     const recentActivities = await queryAll(
       `SELECT a.id, a.user_id, a.phone, a.email, a.activity_type, a.title, a.details,
               a.ip_address, a.user_agent, a.created_at,
               u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
        FROM user_activity_logs a
        LEFT JOIN users u ON u.id = a.user_id
+       ${actCond ? `WHERE ${actCond}` : ''}
        ORDER BY a.id DESC
-       LIMIT 80`
+       LIMIT 250`,
+      actParams
     );
 
     const summaryRow = await queryOne(
@@ -1573,21 +1616,60 @@ router.get('/users', async (req, res, next) => {
            WHERE role = 'customer'
              AND COALESCE(last_activity_at, last_login_at, last_otp_at) IS NOT NULL
              AND (COALESCE(last_activity_at, last_login_at, last_otp_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
-         )::int AS active_today
+         )::int AS active_today,
+         COUNT(*) FILTER (
+           WHERE role = 'customer'
+             AND COALESCE(last_activity_at, last_login_at, last_otp_at) IS NOT NULL
+             AND (COALESCE(last_activity_at, last_login_at, last_otp_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1)
+         )::int AS active_yesterday
        FROM users`
+    );
+
+    const loginStats = await queryOne(
+      `WITH ist_today AS (SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date AS d)
+       SELECT
+         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_logins,
+         (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_unique_logins,
+         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_logins,
+         (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_unique_logins,
+         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 6) AS last_7d_logins,
+         (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 6) AS last_7d_unique_logins,
+         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 29) AS last_30d_logins,
+         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d AND a.activity_type IN ('otp_sent', 'otp_resent')) AS today_otp_requests,
+         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1 AND a.activity_type IN ('otp_sent', 'otp_resent')) AS yesterday_otp_requests,
+         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_activities,
+         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_activities`
+    );
+
+    const dailySummary = await queryAll(
+      `SELECT
+         (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date,
+         COUNT(*) FILTER (WHERE a.activity_type = 'login_verified')::int AS verified_logins,
+         COUNT(DISTINCT COALESCE(NULLIF(a.phone, ''), a.user_id::text)) FILTER (WHERE a.activity_type = 'login_verified')::int AS unique_login_users,
+         COUNT(*) FILTER (WHERE a.activity_type IN ('otp_sent', 'otp_resent'))::int AS otp_requests,
+         COUNT(*) FILTER (WHERE a.activity_type = 'otp_failed')::int AS otp_failed,
+         COUNT(*) FILTER (WHERE a.activity_type = 'booking_created')::int AS bookings_placed,
+         COUNT(*)::int AS total_activities
+       FROM user_activity_logs a
+       WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 13)
+       GROUP BY 1
+       ORDER BY 1 DESC`
     );
 
     res.json({
       users,
       recentLogins,
       recentActivities,
+      loginStats: loginStats || {},
+      dailySummary,
       summary: summaryRow || {
         total_customers: 0,
         total_admins: 0,
         verified_customers: 0,
         unverified_customers: 0,
         logged_in_customers: 0,
-        active_today: 0
+        active_today: 0,
+        active_yesterday: 0
       }
     });
   } catch (err) {
