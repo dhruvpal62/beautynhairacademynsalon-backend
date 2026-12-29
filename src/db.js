@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
 import { MAIN_CATEGORIES, SUBCATEGORIES, ALL_SERVICES } from './rateCardData.js';
+import { buildDefaultServiceFaqs } from './serviceFaqs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const envPath = path.join(__dirname, '..', '.env');
@@ -19,7 +20,14 @@ if (!connectionString) {
 export const pool = new pg.Pool({
   connectionString,
   ssl: { rejectUnauthorized: false },
-  max: 10
+  max: 10,
+  idleTimeoutMillis: 15000,
+  connectionTimeoutMillis: 10000,
+  keepAlive: true
+});
+
+pool.on('error', (err) => {
+  console.error('[DB Pool Error] Idle PostgreSQL client error:', err?.message || err);
 });
 
 export async function query(text, params = []) {
@@ -344,6 +352,9 @@ export async function initDatabase() {
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS platform_tax_fee INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE services ADD COLUMN IF NOT EXISTS video_url TEXT;
     ALTER TABLE services ADD COLUMN IF NOT EXISTS subcategory_id INTEGER REFERENCES subcategories(id) ON DELETE SET NULL;
+    ALTER TABLE services ADD COLUMN IF NOT EXISTS gallery_images TEXT DEFAULT '[]';
+    ALTER TABLE services ADD COLUMN IF NOT EXISTS gallery_videos TEXT DEFAULT '[]';
+    ALTER TABLE services ADD COLUMN IF NOT EXISTS rich_details TEXT DEFAULT '{}';
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS is_public INTEGER DEFAULT 1;
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allowed_phone TEXT;
     ALTER TABLE coupons ADD COLUMN IF NOT EXISTS max_uses_per_user INTEGER DEFAULT 0;
@@ -386,6 +397,152 @@ export async function getPricingSettings() {
     hygiene_kit_fee: Number.isFinite(hygieneRaw) && hygieneRaw >= 0 ? Math.round(hygieneRaw) : 69,
     platform_tax_fee: Number.isFinite(taxRaw) && taxRaw >= 0 ? Math.round(taxRaw) : 125
   };
+}
+
+export function normalizeUrlArray(raw) {
+  let arr = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      arr = JSON.parse(trimmed);
+    } catch {
+      arr = trimmed.split(/[\n,|]+/);
+    }
+  }
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const clean = String(item || '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function normalizeTextArray(raw) {
+  let arr = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      arr = JSON.parse(trimmed);
+    } catch {
+      arr = trimmed.split('\n');
+    }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr.map((item) => String(item || '').trim()).filter(Boolean);
+}
+
+export function normalizeRichDetails(raw) {
+  let obj = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      obj = {};
+    } else {
+      try {
+        obj = JSON.parse(trimmed);
+      } catch {
+        obj = {};
+      }
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) obj = {};
+
+  const procedure_steps = Array.isArray(obj.procedure_steps)
+    ? obj.procedure_steps
+        .map((st) => ({
+          title: String(st?.title || '').trim(),
+          description: String(st?.description || '').trim(),
+          duration: String(st?.duration || '').trim(),
+          image: String(st?.image || '').trim(),
+          video_url: String(st?.video_url || '').trim()
+        }))
+        .filter((st) => st.title || st.description || st.image || st.video_url)
+    : [];
+
+  const products_used = Array.isArray(obj.products_used)
+    ? obj.products_used
+        .map((p) => ({
+          name: String(p?.name || '').trim(),
+          detail: String(p?.detail || '').trim(),
+          image: String(p?.image || '').trim()
+        }))
+        .filter((p) => p.name || p.detail || p.image)
+    : [];
+
+  const faqs = Array.isArray(obj.faqs)
+    ? obj.faqs
+        .map((f) => ({
+          question: String(f?.question || '').trim(),
+          answer: String(f?.answer || '').trim()
+        }))
+        .filter((f) => f.question && f.answer)
+        .slice(0, 5)
+    : [];
+
+  const extra_sections = Array.isArray(obj.extra_sections)
+    ? obj.extra_sections
+        .map((sec) => ({
+          title: String(sec?.title || '').trim(),
+          content: String(sec?.content || '').trim(),
+          image: String(sec?.image || '').trim()
+        }))
+        .filter((sec) => sec.title || sec.content || sec.image)
+    : [];
+
+  return {
+    overview_text: String(obj.overview_text || '').trim(),
+    overview_images: normalizeUrlArray(obj.overview_images),
+    procedure_steps,
+    benefits: normalizeTextArray(obj.benefits),
+    products_used,
+    suitable_for: String(obj.suitable_for || '').trim(),
+    before_care: normalizeTextArray(obj.before_care),
+    after_care: normalizeTextArray(obj.after_care),
+    faqs,
+    extra_sections
+  };
+}
+
+export function formatServiceRow(row) {
+  if (!row) return row;
+  const rich = normalizeRichDetails(row.rich_details);
+  return {
+    ...row,
+    gallery_images: normalizeUrlArray(row.gallery_images),
+    gallery_videos: normalizeUrlArray(row.gallery_videos),
+    rich_details: rich
+  };
+}
+
+export async function ensureAllServicesHaveFiveFaqs() {
+  const rows = await queryAll(
+    `SELECT s.id, s.name, s.duration_mins, s.service_mode, s.inclusions, s.is_package, s.rich_details,
+            c.slug AS category_slug, sub.slug AS subcategory_slug
+     FROM services s
+     JOIN categories c ON c.id = s.category_id
+     LEFT JOIN subcategories sub ON sub.id = s.subcategory_id`
+  );
+
+  let updatedCount = 0;
+  for (const row of rows) {
+    const rich = normalizeRichDetails(row.rich_details);
+    if (Array.isArray(rich.faqs) && rich.faqs.length >= 1) continue;
+
+    rich.faqs = buildDefaultServiceFaqs(row).slice(0, 5);
+    await query('UPDATE services SET rich_details = $1 WHERE id = $2', [
+      JSON.stringify(rich),
+      row.id
+    ]);
+    updatedCount += 1;
+  }
+  return updatedCount;
 }
 
 async function seedInitialData() {
@@ -444,6 +601,8 @@ async function seedInitialData() {
   if (subCount === 0 || svcCount < ALL_SERVICES.length) {
     await syncOfficialRateCard();
   }
+
+  await ensureAllServicesHaveFiveFaqs();
 }
 
 export async function syncOfficialRateCard() {
@@ -546,6 +705,8 @@ export async function syncOfficialRateCard() {
       values
     );
   }
+
+  await ensureAllServicesHaveFiveFaqs();
 
   return {
     categories: MAIN_CATEGORIES.length,

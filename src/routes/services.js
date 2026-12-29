@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { query, queryAll, queryOne, getPricingSettings } from '../db.js';
+import { query, queryAll, queryOne, getPricingSettings, formatServiceRow } from '../db.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 
 const router = Router();
@@ -80,7 +80,32 @@ router.get('/services', async (req, res, next) => {
     sql += ' ORDER BY s.is_package DESC, s.reviews_count DESC, s.id ASC';
 
     const services = await queryAll(sql, params);
-    res.json({ services });
+    res.json({ services: services.map(formatServiceRow) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/services/:slugOrId', async (req, res, next) => {
+  try {
+    const raw = String(req.params.slugOrId || '').trim();
+    const isNumericId = /^\d+$/.test(raw);
+    const service = await queryOne(
+      `SELECT s.*,
+              c.name AS category_name, c.slug AS category_slug,
+              sub.name AS subcategory_name, sub.slug AS subcategory_slug
+       FROM services s
+       JOIN categories c ON s.category_id = c.id
+       LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
+       WHERE s.is_active = 1
+         AND COALESCE(c.is_active, 1) = 1
+         AND (sub.id IS NULL OR COALESCE(sub.is_active, 1) = 1)
+         AND (${isNumericId ? 's.id = $1 OR s.slug = $2' : 's.slug = $1'})
+       LIMIT 1`,
+      isNumericId ? [Number(raw), raw] : [raw]
+    );
+    if (!service) return res.status(404).json({ error: 'Service not found' });
+    res.json({ service: formatServiceRow(service) });
   } catch (err) {
     next(err);
   }

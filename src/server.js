@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -59,7 +60,7 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '5mb' }));
 
 app.get('/', (_req, res) => {
   res.json({ status: 'ok', service: 'B&H Beauty & Hair API (Supabase PostgreSQL)', health: '/api/health' });
@@ -89,13 +90,31 @@ app.use('/api/admin', adminRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);
-  res.status(500).json({ error: 'Internal server error' });
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'File is too large. Maximum allowed upload size is 50 MB.' });
+  }
+  const status = err?.status || err?.http_code || 500;
+  res.status(status >= 400 && status < 600 ? status : 500).json({
+    error: err?.message && status < 500 ? err.message : 'Internal server error'
+  });
 });
 
 initDatabase()
   .then(() => {
     app.listen(PORT, '0.0.0.0', () => {
+      const nets = os.networkInterfaces();
+      const lanIps = [];
+      for (const addrs of Object.values(nets)) {
+        for (const addr of addrs || []) {
+          if (addr.family === 'IPv4' && !addr.internal) {
+            lanIps.push(addr.address);
+          }
+        }
+      }
       console.log(`BNH Beauty Backend running on http://localhost:${PORT} (Supabase PostgreSQL connected)`);
+      for (const ip of lanIps) {
+        console.log(`BNH Beauty Backend LAN URL: http://${ip}:${PORT}/api`);
+      }
     });
   })
   .catch((err) => {

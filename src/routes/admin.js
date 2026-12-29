@@ -1,7 +1,17 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
-import { query, queryAll, queryOne, syncOfficialRateCard, getPricingSettings } from '../db.js';
+import {
+  query,
+  queryAll,
+  queryOne,
+  syncOfficialRateCard,
+  getPricingSettings,
+  formatServiceRow,
+  normalizeUrlArray,
+  normalizeRichDetails
+} from '../db.js';
+import { buildDefaultServiceFaqs } from '../serviceFaqs.js';
 import { requireAdmin } from '../middleware/auth.js';
 
 const router = Router();
@@ -477,7 +487,27 @@ router.get('/services', async (_req, res, next) => {
        LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
        ORDER BY s.id DESC`
     );
-    res.json({ services });
+    res.json({ services: services.map(formatServiceRow) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/services/:id', async (req, res, next) => {
+  try {
+    const svc = await queryOne(
+      `SELECT s.*, c.name AS category_name, c.slug AS category_slug,
+              COALESCE(c.is_active, 1) AS category_is_active,
+              sub.name AS subcategory_name, sub.slug AS subcategory_slug,
+              COALESCE(sub.is_active, 1) AS subcategory_is_active
+       FROM services s
+       JOIN categories c ON s.category_id = c.id
+       LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
+       WHERE s.id = $1`,
+      [req.params.id]
+    );
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+    res.json({ service: formatServiceRow(svc) });
   } catch (err) {
     next(err);
   }
@@ -494,8 +524,12 @@ router.post('/services', async (req, res, next) => {
       duration_mins,
       original_price,
       price,
+      rating,
       image,
       video_url,
+      gallery_images,
+      gallery_videos,
+      rich_details,
       badge,
       service_mode,
       is_package
@@ -515,11 +549,40 @@ router.post('/services', async (req, res, next) => {
       '-' +
       Date.now().toString().slice(-4);
 
+    const parsedRating = Number(rating);
+    const safeRating =
+      Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
+        ? Number(parsedRating.toFixed(1))
+        : 4.8;
+
+    const cleanGalleryImages = normalizeUrlArray(gallery_images);
+    const cleanGalleryVideos = normalizeUrlArray(gallery_videos);
+    const cleanRichDetails = normalizeRichDetails(rich_details);
+
+    if (cleanRichDetails.faqs.length === 0) {
+      const catRow = await queryOne('SELECT slug FROM categories WHERE id = $1', [
+        Number(category_id)
+      ]);
+      const subRow = subcategory_id
+        ? await queryOne('SELECT slug FROM subcategories WHERE id = $1', [Number(subcategory_id)])
+        : null;
+      cleanRichDetails.faqs = buildDefaultServiceFaqs({
+        name: name.trim(),
+        category_slug: catRow?.slug || '',
+        subcategory_slug: subRow?.slug || '',
+        duration_mins: Number(duration_mins || 45),
+        service_mode: service_mode || 'both',
+        inclusions: inclusions?.trim() || '',
+        is_package: is_package ? 1 : 0
+      }).slice(0, 5);
+    }
+
     const service = await queryOne(
       `INSERT INTO services (
         category_id, subcategory_id, name, slug, description, inclusions, duration_mins,
-        original_price, price, image, video_url, badge, service_mode, is_package, is_active
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1)
+        original_price, price, rating, image, video_url, gallery_images, gallery_videos,
+        rich_details, badge, service_mode, is_package, is_active
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 1)
       RETURNING *`,
       [
         Number(category_id),
@@ -531,16 +594,21 @@ router.post('/services', async (req, res, next) => {
         Number(duration_mins || 45),
         Number(original_price),
         Number(price),
+        safeRating,
         image?.trim() ||
+          cleanGalleryImages[0] ||
           'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=700&q=80',
         video_url?.trim() || null,
+        JSON.stringify(cleanGalleryImages),
+        JSON.stringify(cleanGalleryVideos),
+        JSON.stringify(cleanRichDetails),
         badge?.trim() || null,
         service_mode || 'both',
         is_package ? 1 : 0
       ]
     );
 
-    res.status(201).json({ service });
+    res.status(201).json({ service: formatServiceRow(service) });
   } catch (err) {
     next(err);
   }
@@ -560,20 +628,50 @@ router.put('/services/:id', async (req, res, next) => {
       duration_mins,
       original_price,
       price,
+      rating,
       image,
       video_url,
+      gallery_images,
+      gallery_videos,
+      rich_details,
       badge,
       service_mode,
       is_package,
       is_active
     } = req.body || {};
 
+    let nextRating = existing.rating;
+    if (rating !== undefined && rating !== '' && rating !== null) {
+      const parsed = Number(rating);
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 5) {
+        nextRating = Number(parsed.toFixed(1));
+      }
+    }
+
+    const cleanGalleryImgs =
+      gallery_images !== undefined ? normalizeUrlArray(gallery_images) : normalizeUrlArray(existing.gallery_images);
+    const nextGalleryImages = JSON.stringify(cleanGalleryImgs);
+    const nextGalleryVideos =
+      gallery_videos !== undefined
+        ? JSON.stringify(normalizeUrlArray(gallery_videos))
+        : existing.gallery_videos || '[]';
+    const nextRichDetails =
+      rich_details !== undefined
+        ? JSON.stringify(normalizeRichDetails(rich_details))
+        : existing.rich_details || '{}';
+
+    const nextImage =
+      image !== undefined
+        ? image.trim() || cleanGalleryImgs[0] || existing.image
+        : existing.image;
+
     const service = await queryOne(
       `UPDATE services SET
         category_id = $1, subcategory_id = $2, name = $3, description = $4, inclusions = $5, duration_mins = $6,
-        original_price = $7, price = $8, image = $9, video_url = $10, badge = $11, service_mode = $12,
-        is_package = $13, is_active = $14
-       WHERE id = $15 RETURNING *`,
+        original_price = $7, price = $8, rating = $9, image = $10, video_url = $11,
+        gallery_images = $12, gallery_videos = $13, rich_details = $14,
+        badge = $15, service_mode = $16, is_package = $17, is_active = $18
+       WHERE id = $19 RETURNING *`,
       [
         category_id !== undefined ? Number(category_id) : existing.category_id,
         subcategory_id !== undefined ? (subcategory_id ? Number(subcategory_id) : null) : existing.subcategory_id,
@@ -583,8 +681,12 @@ router.put('/services/:id', async (req, res, next) => {
         duration_mins !== undefined ? Number(duration_mins) : existing.duration_mins,
         original_price !== undefined ? Number(original_price) : existing.original_price,
         price !== undefined ? Number(price) : existing.price,
-        image !== undefined ? image.trim() : existing.image,
+        nextRating,
+        nextImage,
         video_url !== undefined ? (video_url ? video_url.trim() : null) : existing.video_url,
+        nextGalleryImages,
+        nextGalleryVideos,
+        nextRichDetails,
         badge !== undefined ? (badge ? badge.trim() : null) : existing.badge,
         service_mode !== undefined ? service_mode : existing.service_mode,
         is_package !== undefined ? (is_package ? 1 : 0) : existing.is_package,
@@ -593,7 +695,19 @@ router.put('/services/:id', async (req, res, next) => {
       ]
     );
 
-    res.json({ service });
+    const enriched = await queryOne(
+      `SELECT s.*, c.name AS category_name, c.slug AS category_slug,
+              COALESCE(c.is_active, 1) AS category_is_active,
+              sub.name AS subcategory_name, sub.slug AS subcategory_slug,
+              COALESCE(sub.is_active, 1) AS subcategory_is_active
+       FROM services s
+       JOIN categories c ON s.category_id = c.id
+       LEFT JOIN subcategories sub ON s.subcategory_id = sub.id
+       WHERE s.id = $1`,
+      [service.id]
+    );
+
+    res.json({ service: formatServiceRow(enriched || service) });
   } catch (err) {
     next(err);
   }
@@ -616,7 +730,7 @@ router.patch('/services/:id', async (req, res, next) => {
       'UPDATE services SET is_active = $1 WHERE id = $2 RETURNING *',
       [nextActive, existing.id]
     );
-    res.json({ service });
+    res.json({ service: formatServiceRow(service) });
   } catch (err) {
     next(err);
   }
@@ -627,6 +741,31 @@ router.delete('/services/:id', async (req, res, next) => {
     const result = await query('DELETE FROM services WHERE id = $1', [req.params.id]);
     if (result.rowCount === 0) return res.status(404).json({ error: 'Service not found' });
     res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/services/generate-faqs', async (req, res, next) => {
+  try {
+    const { category_id, subcategory_id, name, duration_mins, service_mode, inclusions, is_package } =
+      req.body || {};
+    const catRow = category_id
+      ? await queryOne('SELECT slug FROM categories WHERE id = $1', [Number(category_id)])
+      : null;
+    const subRow = subcategory_id
+      ? await queryOne('SELECT slug FROM subcategories WHERE id = $1', [Number(subcategory_id)])
+      : null;
+    const faqs = buildDefaultServiceFaqs({
+      name: String(name || 'this service').trim(),
+      category_slug: catRow?.slug || '',
+      subcategory_slug: subRow?.slug || '',
+      duration_mins: Number(duration_mins || 45),
+      service_mode: service_mode || 'both',
+      inclusions: inclusions || '',
+      is_package: is_package ? 1 : 0
+    });
+    res.json({ faqs });
   } catch (err) {
     next(err);
   }
