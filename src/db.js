@@ -12,7 +12,7 @@ if (!process.env.DATABASE_URL && fs.existsSync(envPath) && typeof process.loadEn
   process.loadEnvFile(envPath);
 }
 
-const connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL;
+const connectionString = process.env.DATABASE_URL || process.env.DIRECT_URL;
 if (!connectionString) {
   throw new Error('DATABASE_URL or DIRECT_URL must be set in backend/.env');
 }
@@ -20,9 +20,9 @@ if (!connectionString) {
 export const pool = new pg.Pool({
   connectionString,
   ssl: { rejectUnauthorized: false },
-  max: 10,
+  max: 6,
   idleTimeoutMillis: 15000,
-  connectionTimeoutMillis: 10000,
+  connectionTimeoutMillis: 25000,
   keepAlive: true
 });
 
@@ -538,6 +538,62 @@ export function normalizeRichDetails(raw) {
         .filter((sec) => sec.title || sec.content || sec.image)
     : [];
 
+  const illustrative_comparisons = Array.isArray(obj.illustrative_comparisons)
+    ? obj.illustrative_comparisons
+        .map((c, idx) => {
+          const source = c?.source === 'owner-verified' ? 'owner-verified' : 'ai-generated';
+          const illustrationOnly = source === 'owner-verified' ? Boolean(c?.illustration_only) : true;
+          const defaultDisclosure = illustrationOnly
+            ? 'AI-generated illustration — not actual client results. Finish may vary.'
+            : '';
+          return {
+            key: String(c?.key || '').trim() || `comparison-${idx + 1}`,
+            title: String(c?.title || 'Illustrative Before & After').trim(),
+            description: String(c?.description || '').trim(),
+            before_image: String(c?.before_image || '').trim(),
+            after_image: String(c?.after_image || '').trim(),
+            result_detail_image: String(c?.result_detail_image || '').trim(),
+            comparison_image: String(c?.comparison_image || '').trim(),
+            before_alt: String(c?.before_alt || '').trim(),
+            after_alt: String(c?.after_alt || '').trim(),
+            detail_alt: String(c?.detail_alt || '').trim(),
+            comparison_alt: String(c?.comparison_alt || '').trim(),
+            source,
+            illustration_only: illustrationOnly,
+            disclosure: String(c?.disclosure || '').trim() || defaultDisclosure,
+            before_public_id: String(c?.before_public_id || '').trim(),
+            after_public_id: String(c?.after_public_id || '').trim(),
+            detail_public_id: String(c?.detail_public_id || '').trim(),
+            comparison_public_id: String(c?.comparison_public_id || '').trim(),
+            updated_at: String(c?.updated_at || '').trim()
+          };
+        })
+        .filter(
+          (c) =>
+            c.before_image ||
+            c.after_image ||
+            c.result_detail_image ||
+            c.comparison_image ||
+            c.description
+        )
+    : [];
+
+  const galleryMetaSeen = new Set();
+  const gallery_meta = Array.isArray(obj.gallery_meta)
+    ? obj.gallery_meta
+        .map((m) => ({
+          url: String(m?.url || '').trim(),
+          caption: String(m?.caption || '').trim(),
+          source: m?.source === 'owner-verified' ? 'owner-verified' : 'ai-generated',
+          disclosure: String(m?.disclosure || '').trim()
+        }))
+        .filter((m) => {
+          if (!m.url || galleryMetaSeen.has(m.url)) return false;
+          galleryMetaSeen.add(m.url);
+          return Boolean(m.caption || m.disclosure);
+        })
+    : [];
+
   return {
     overview_text: String(obj.overview_text || '').trim(),
     overview_images: normalizeUrlArray(obj.overview_images),
@@ -548,7 +604,9 @@ export function normalizeRichDetails(raw) {
     before_care: normalizeTextArray(obj.before_care),
     after_care: normalizeTextArray(obj.after_care),
     faqs,
-    extra_sections
+    extra_sections,
+    illustrative_comparisons,
+    gallery_meta
   };
 }
 

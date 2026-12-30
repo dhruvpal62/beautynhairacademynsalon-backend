@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import {
+  pool,
   query,
   queryAll,
   queryOne,
@@ -1507,154 +1508,178 @@ router.get('/users', async (req, res, next) => {
     }
     const whereSql = userClauses.length ? `WHERE ${userClauses.join(' AND ')}` : '';
 
-    const users = await queryAll(
-      `SELECT
-         u.id,
-         u.name,
-         u.email,
-         u.phone,
-         u.role,
-         COALESCE(u.is_verified, 1)::int AS is_verified,
-         u.created_at,
-         u.last_login_at,
-         u.last_otp_at,
-         COALESCE(u.otp_attempts, 0)::int AS otp_attempts,
-         u.last_activity_at,
-         u.last_activity_type,
-         COALESCE(u.login_count, 0)::int AS login_count,
-         u.last_login_ip,
-         (
-           SELECT COUNT(*)::int FROM user_activity_logs a WHERE a.user_id = u.id
-         ) AS activity_count,
-         (
-           SELECT COUNT(*)::int FROM bookings b
-           WHERE b.user_id = u.id OR (
-             COALESCE(u.phone, '') <> '' AND
-             RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
-             RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
-           )
-         ) AS bookings_count,
-         (
-           SELECT COALESCE(SUM(b.total), 0)::int FROM bookings b
-           WHERE (
-             b.user_id = u.id OR (
-               COALESCE(u.phone, '') <> '' AND
-               RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
-               RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
-             )
-           )
-             AND b.status != 'Cancelled'
-         ) AS total_spent,
-         (
-           SELECT MAX(b.created_at) FROM bookings b
-           WHERE b.user_id = u.id OR (
-             COALESCE(u.phone, '') <> '' AND
-             RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
-             RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
-           )
-         ) AS last_booking_at,
-         (
-           SELECT b.city FROM bookings b
-           WHERE b.user_id = u.id OR (
-             COALESCE(u.phone, '') <> '' AND
-             RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
-             RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
-           )
-           ORDER BY b.id DESC LIMIT 1
-         ) AS last_booking_city,
-         (
-           SELECT sa.city FROM saved_addresses sa
-           WHERE sa.user_id = u.id
-           ORDER BY sa.id DESC LIMIT 1
-         ) AS saved_city,
-         (
-           SELECT sa.address FROM saved_addresses sa
-           WHERE sa.user_id = u.id
-           ORDER BY sa.id DESC LIMIT 1
-         ) AS saved_address
-       FROM users u
-       ${whereSql}
-       ORDER BY COALESCE(u.last_activity_at, u.last_login_at, u.last_otp_at, u.created_at) DESC, u.id DESC`,
-      params
-    );
+    // Run all /admin/users read queries on a single checked-out DB client so we never exhaust Supabase pooler slots
+    const client = await pool.connect();
+    let users = [];
+    let recentLogins = [];
+    let recentActivities = [];
+    let summaryRow = null;
+    let loginStats = null;
+    let dailySummary = [];
+    try {
+      users = (
+        await client.query(
+          `SELECT
+             u.id,
+             u.name,
+             u.email,
+             u.phone,
+             u.role,
+             COALESCE(u.is_verified, 1)::int AS is_verified,
+             u.created_at,
+             u.last_login_at,
+             u.last_otp_at,
+             COALESCE(u.otp_attempts, 0)::int AS otp_attempts,
+             u.last_activity_at,
+             u.last_activity_type,
+             COALESCE(u.login_count, 0)::int AS login_count,
+             u.last_login_ip,
+             (
+               SELECT COUNT(*)::int FROM user_activity_logs a WHERE a.user_id = u.id
+             ) AS activity_count,
+             (
+               SELECT COUNT(*)::int FROM bookings b
+               WHERE b.user_id = u.id OR (
+                 COALESCE(u.phone, '') <> '' AND
+                 RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+                 RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+               )
+             ) AS bookings_count,
+             (
+               SELECT COALESCE(SUM(b.total), 0)::int FROM bookings b
+               WHERE (
+                 b.user_id = u.id OR (
+                   COALESCE(u.phone, '') <> '' AND
+                   RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+                   RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+                 )
+               )
+                 AND b.status != 'Cancelled'
+             ) AS total_spent,
+             (
+               SELECT MAX(b.created_at) FROM bookings b
+               WHERE b.user_id = u.id OR (
+                 COALESCE(u.phone, '') <> '' AND
+                 RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+                 RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+               )
+             ) AS last_booking_at,
+             (
+               SELECT b.city FROM bookings b
+               WHERE b.user_id = u.id OR (
+                 COALESCE(u.phone, '') <> '' AND
+                 RIGHT(REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g'), 10) =
+                 RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10)
+               )
+               ORDER BY b.id DESC LIMIT 1
+             ) AS last_booking_city,
+             (
+               SELECT sa.city FROM saved_addresses sa
+               WHERE sa.user_id = u.id
+               ORDER BY sa.id DESC LIMIT 1
+             ) AS saved_city,
+             (
+               SELECT sa.address FROM saved_addresses sa
+               WHERE sa.user_id = u.id
+               ORDER BY sa.id DESC LIMIT 1
+             ) AS saved_address
+           FROM users u
+           ${whereSql}
+           ORDER BY COALESCE(u.last_activity_at, u.last_login_at, u.last_otp_at, u.created_at) DESC, u.id DESC`,
+          params
+        )
+      ).rows;
 
-    const loginParams = [];
-    const loginCond = buildIstDateCondition('l.logged_in_at', dateRange, loginParams);
-    const recentLogins = await queryAll(
-      `SELECT l.id, l.user_id, l.phone, l.email, l.login_method, l.ip_address, l.logged_in_at,
-              u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
-       FROM user_login_logs l
-       LEFT JOIN users u ON u.id = l.user_id
-       ${loginCond ? `WHERE ${loginCond}` : ''}
-       ORDER BY l.id DESC
-       LIMIT 150`,
-      loginParams
-    );
+      const loginParams = [];
+      const loginCond = buildIstDateCondition('l.logged_in_at', dateRange, loginParams);
+      recentLogins = (
+        await client.query(
+          `SELECT l.id, l.user_id, l.phone, l.email, l.login_method, l.ip_address, l.logged_in_at,
+                  u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
+           FROM user_login_logs l
+           LEFT JOIN users u ON u.id = l.user_id
+           ${loginCond ? `WHERE ${loginCond}` : ''}
+           ORDER BY l.id DESC
+           LIMIT 150`,
+          loginParams
+        )
+      ).rows;
 
-    const actParams = [];
-    const actCond = buildIstDateCondition('a.created_at', dateRange, actParams);
-    const recentActivities = await queryAll(
-      `SELECT a.id, a.user_id, a.phone, a.email, a.activity_type, a.title, a.details,
-              a.ip_address, a.user_agent, a.created_at,
-              u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
-       FROM user_activity_logs a
-       LEFT JOIN users u ON u.id = a.user_id
-       ${actCond ? `WHERE ${actCond}` : ''}
-       ORDER BY a.id DESC
-       LIMIT 250`,
-      actParams
-    );
+      const actParams = [];
+      const actCond = buildIstDateCondition('a.created_at', dateRange, actParams);
+      recentActivities = (
+        await client.query(
+          `SELECT a.id, a.user_id, a.phone, a.email, a.activity_type, a.title, a.details,
+                  a.ip_address, a.user_agent, a.created_at,
+                  u.name AS user_name, u.role AS user_role, COALESCE(u.is_verified, 1)::int AS is_verified
+           FROM user_activity_logs a
+           LEFT JOIN users u ON u.id = a.user_id
+           ${actCond ? `WHERE ${actCond}` : ''}
+           ORDER BY a.id DESC
+           LIMIT 250`,
+          actParams
+        )
+      ).rows;
 
-    const summaryRow = await queryOne(
-      `SELECT
-         COUNT(*) FILTER (WHERE role = 'customer')::int AS total_customers,
-         COUNT(*) FILTER (WHERE role = 'admin')::int AS total_admins,
-         COUNT(*) FILTER (WHERE role = 'customer' AND COALESCE(is_verified, 1) = 1)::int AS verified_customers,
-         COUNT(*) FILTER (WHERE role = 'customer' AND COALESCE(is_verified, 1) = 0)::int AS unverified_customers,
-         COUNT(*) FILTER (WHERE role = 'customer' AND last_login_at IS NOT NULL)::int AS logged_in_customers,
-         COUNT(*) FILTER (
-           WHERE role = 'customer'
-             AND COALESCE(last_activity_at, last_login_at, last_otp_at) IS NOT NULL
-             AND (COALESCE(last_activity_at, last_login_at, last_otp_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
-         )::int AS active_today,
-         COUNT(*) FILTER (
-           WHERE role = 'customer'
-             AND COALESCE(last_activity_at, last_login_at, last_otp_at) IS NOT NULL
-             AND (COALESCE(last_activity_at, last_login_at, last_otp_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1)
-         )::int AS active_yesterday
-       FROM users`
-    );
+      summaryRow = (
+        await client.query(
+          `SELECT
+             COUNT(*) FILTER (WHERE role = 'customer')::int AS total_customers,
+             COUNT(*) FILTER (WHERE role = 'admin')::int AS total_admins,
+             COUNT(*) FILTER (WHERE role = 'customer' AND COALESCE(is_verified, 1) = 1)::int AS verified_customers,
+             COUNT(*) FILTER (WHERE role = 'customer' AND COALESCE(is_verified, 1) = 0)::int AS unverified_customers,
+             COUNT(*) FILTER (WHERE role = 'customer' AND last_login_at IS NOT NULL)::int AS logged_in_customers,
+             COUNT(*) FILTER (
+               WHERE role = 'customer'
+                 AND COALESCE(last_activity_at, last_login_at, last_otp_at) IS NOT NULL
+                 AND (COALESCE(last_activity_at, last_login_at, last_otp_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+             )::int AS active_today,
+             COUNT(*) FILTER (
+               WHERE role = 'customer'
+                 AND COALESCE(last_activity_at, last_login_at, last_otp_at) IS NOT NULL
+                 AND (COALESCE(last_activity_at, last_login_at, last_otp_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1)
+             )::int AS active_yesterday
+           FROM users`
+        )
+      ).rows[0];
 
-    const loginStats = await queryOne(
-      `WITH ist_today AS (SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date AS d)
-       SELECT
-         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_logins,
-         (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_unique_logins,
-         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_logins,
-         (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_unique_logins,
-         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 6) AS last_7d_logins,
-         (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 6) AS last_7d_unique_logins,
-         (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 29) AS last_30d_logins,
-         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d AND a.activity_type IN ('otp_sent', 'otp_resent')) AS today_otp_requests,
-         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1 AND a.activity_type IN ('otp_sent', 'otp_resent')) AS yesterday_otp_requests,
-         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_activities,
-         (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_activities`
-    );
+      loginStats = (
+        await client.query(
+          `WITH ist_today AS (SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date AS d)
+           SELECT
+             (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_logins,
+             (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_unique_logins,
+             (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_logins,
+             (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_unique_logins,
+             (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 6) AS last_7d_logins,
+             (SELECT COUNT(DISTINCT COALESCE(NULLIF(l.phone, ''), l.user_id::text))::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 6) AS last_7d_unique_logins,
+             (SELECT COUNT(*)::int FROM user_login_logs l, ist_today t WHERE (l.logged_in_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= t.d - 29) AS last_30d_logins,
+             (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d AND a.activity_type IN ('otp_sent', 'otp_resent')) AS today_otp_requests,
+             (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1 AND a.activity_type IN ('otp_sent', 'otp_resent')) AS yesterday_otp_requests,
+             (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d) AS today_activities,
+             (SELECT COUNT(*)::int FROM user_activity_logs a, ist_today t WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = t.d - 1) AS yesterday_activities`
+        )
+      ).rows[0];
 
-    const dailySummary = await queryAll(
-      `SELECT
-         (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date,
-         COUNT(*) FILTER (WHERE a.activity_type = 'login_verified')::int AS verified_logins,
-         COUNT(DISTINCT COALESCE(NULLIF(a.phone, ''), a.user_id::text)) FILTER (WHERE a.activity_type = 'login_verified')::int AS unique_login_users,
-         COUNT(*) FILTER (WHERE a.activity_type IN ('otp_sent', 'otp_resent'))::int AS otp_requests,
-         COUNT(*) FILTER (WHERE a.activity_type = 'otp_failed')::int AS otp_failed,
-         COUNT(*) FILTER (WHERE a.activity_type = 'booking_created')::int AS bookings_placed,
-         COUNT(*)::int AS total_activities
-       FROM user_activity_logs a
-       WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 13)
-       GROUP BY 1
-       ORDER BY 1 DESC`
-    );
+      dailySummary = (
+        await client.query(
+          `SELECT
+             (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date,
+             COUNT(*) FILTER (WHERE a.activity_type = 'login_verified')::int AS verified_logins,
+             COUNT(DISTINCT COALESCE(NULLIF(a.phone, ''), a.user_id::text)) FILTER (WHERE a.activity_type = 'login_verified')::int AS unique_login_users,
+             COUNT(*) FILTER (WHERE a.activity_type IN ('otp_sent', 'otp_resent'))::int AS otp_requests,
+             COUNT(*) FILTER (WHERE a.activity_type = 'otp_failed')::int AS otp_failed,
+             COUNT(*) FILTER (WHERE a.activity_type = 'booking_created')::int AS bookings_placed,
+             COUNT(*)::int AS total_activities
+           FROM user_activity_logs a
+           WHERE (a.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - 13)
+           GROUP BY 1
+           ORDER BY 1 DESC`
+        )
+      ).rows;
+    } finally {
+      client.release();
+    }
 
     res.json({
       users,

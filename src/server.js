@@ -38,22 +38,23 @@ const defaultAllowedOrigins = [
 const LOCAL_OR_LAN_ORIGIN_RE =
   /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?$/;
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      if (
-        !origin ||
-        LOCAL_OR_LAN_ORIGIN_RE.test(origin) ||
-        defaultAllowedOrigins.includes(origin) ||
-        configuredOrigins.includes(origin)
-      ) {
-        return callback(null, true);
-      }
-      return callback(new Error(`CORS blocked for origin: ${origin}`));
-    },
-    credentials: true
-  })
-);
+const corsOptions = {
+  origin(origin, callback) {
+    if (
+      !origin ||
+      LOCAL_OR_LAN_ORIGIN_RE.test(origin) ||
+      defaultAllowedOrigins.includes(origin) ||
+      configuredOrigins.includes(origin)
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
+  credentials: true
+};
+
+app.options('*', cors(corsOptions));
+app.use(cors(corsOptions));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
